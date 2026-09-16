@@ -1,5 +1,6 @@
 """Dependency-light core helpers for ACAN Studio."""
 
+from .browser_cookies import browser_cookie_access_status, browser_cookie_candidates
 from .downloader import build_yt_dlp_download_attempts
 from .errors import platform_stage_suggestion
 from .media import (
@@ -18,6 +19,8 @@ from .media import (
 )
 
 __all__ = [
+    "browser_cookie_access_status",
+    "browser_cookie_candidates",
     "build_mp3_to_wav_command",
     "build_yt_dlp_download_attempts",
     "calculate_target_bitrates",

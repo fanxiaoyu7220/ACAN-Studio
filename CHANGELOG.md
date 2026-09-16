@@ -6,7 +6,17 @@ add creator-facing capabilities, and major releases may change workflows.
 
 ## [Unreleased]
 
-Further changes after 1.3.1 will be recorded here.
+Further changes after 1.3.2 will be recorded here.
+
+## [1.3.2] — 2026-09-16
+
+### Fixed
+
+- Detect when macOS privacy controls block access to Chrome or Edge cookie
+  databases instead of reporting that the browser merely has no cookies.
+- Add targeted Chinese recovery guidance for Douyin cookie retries and a
+  settings shortcut to macOS Full Disk Access.
+- Recognize both legacy `Cookies` and Chromium `Network/Cookies` locations.
 
 ## [1.3.1] — 2026-09-08
 
@@ -73,7 +83,8 @@ Further changes after 1.3.1 will be recorded here.
 - Added resilient YouTube transport fallbacks and Apple Silicon/Intel macOS
   compatibility packaging.
 
-[Unreleased]: https://github.com/fanxiaoyu7220/ACAN-Studio/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/fanxiaoyu7220/ACAN-Studio/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.2
 [1.3.1]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.1
 [1.3.0]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.0
 [1.2.1]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.2.1

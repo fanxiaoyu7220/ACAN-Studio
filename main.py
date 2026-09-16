@@ -23,6 +23,7 @@ from PIL import Image, ImageTk
 
 from ui_v2 import build_ui_v2
 from acan_studio import __version__
+from acan_studio.core.browser_cookies import browser_cookie_access_status
 from acan_studio.core.network import create_https_context, create_https_opener
 from acan_studio.core.downloader import (
     build_yt_dlp_download_attempts,
@@ -556,7 +557,7 @@ class ACANCreatorApp(ctk.CTk):
     def open_settings(self):
         dialog = ctk.CTkToplevel(self)
         dialog.title("设置")
-        dialog.geometry("620x650")
+        dialog.geometry("620x700")
         dialog.resizable(False, False)
         dialog.transient(self)
         dialog.grab_set()
@@ -655,6 +656,11 @@ class ACANCreatorApp(ctk.CTk):
                 self._write_log(f"已导入 Cookies.txt：{selected}")
 
         ctk.CTkButton(cookie_frame, text="导入Cookies.txt", width=118, command=import_cookies).grid(row=3, column=2, sticky="e", padx=(0, 16), pady=(8, 14))
+        ctk.CTkButton(
+            cookie_frame,
+            text="打开完全磁盘访问权限设置",
+            command=self.open_full_disk_access_settings,
+        ).grid(row=4, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 14))
 
         def save_and_close():
             self.settings["browser"] = browser_var.get()
@@ -1641,10 +1647,16 @@ class ACANCreatorApp(ctk.CTk):
         elif cookie_source == "浏览器" and self.settings.get("use_browser_cookie", False):
             browser_label = self.settings.get("browser", "自动")
             display_name = "Chrome" if browser_label == "自动" else browser_label
-            if self._browser_available(browser_label):
-                self._write_log(f"{display_name} Cookie：已启用，将在下载时验证登录状态")
-            else:
+            if not self._browser_available(browser_label):
                 self._write_log(f"{display_name} Cookie：已启用，但未检测到该浏览器")
+            else:
+                cookie_status, _ = self._browser_cookie_access_status(browser_label)
+                if cookie_status == "readable":
+                    self._write_log(f"{display_name} Cookie：数据库可读取，登录状态将在下载时验证")
+                elif cookie_status == "permission_denied":
+                    self._write_log(f"{display_name} Cookie：macOS 已拒绝读取，请授予 ACAN Studio 完全磁盘访问权限")
+                else:
+                    self._write_log(f"{display_name} Cookie：未找到 Cookie 数据库")
         else:
             self._write_log("Cookie：未启用（可在设置中主动开启）")
 
@@ -1666,12 +1678,21 @@ class ACANCreatorApp(ctk.CTk):
         if cookie_source == "浏览器":
             browser_label = self.settings.get("browser", "自动")
             display_name = "Chrome" if browser_label == "自动" else browser_label
-            if self._browser_available(browser_label):
-                message = f"{display_name} Cookie 已启用。具体登录权限会在下载时验证。"
+            cookie_status, _ = self._browser_cookie_access_status(browser_label)
+            if cookie_status == "readable":
+                message = f"{display_name} Cookie 数据库可读取。具体登录权限会在下载时验证。"
                 self._write_log(message)
                 self._show_info(message)
+            elif cookie_status == "permission_denied":
+                message = (
+                    f"macOS 已阻止 ACAN Studio 读取 {display_name} Cookie。"
+                    "请在“隐私与安全性 → 完全磁盘访问权限”中允许 ACAN Studio，"
+                    "然后完全退出并重新打开应用。"
+                )
+                self._write_log(message)
+                self._show_error(message)
             else:
-                message = f"未检测到 {display_name}，请安装或在设置中选择其他浏览器。"
+                message = f"未找到 {display_name} Cookie 数据库，请先使用该浏览器访问并登录目标网站。"
                 self._write_log(message)
                 self._show_error(message)
             return
@@ -1701,6 +1722,26 @@ class ACANCreatorApp(ctk.CTk):
         url = platform_urls.get(self.last_platform_name) or self.last_final_url or str(self._download_root())
         webbrowser.open(url)
         self._write_log(f"已打开：{url}")
+
+    def open_full_disk_access_settings(self):
+        if sys.platform != "darwin":
+            self._show_info("该设置仅适用于 macOS。")
+            return
+        try:
+            subprocess.Popen(
+                ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
+                env=self._command_environment(),
+            )
+        except OSError as exc:
+            self._show_error(f"无法打开系统设置：{exc}")
+            return
+        message = (
+            "请在“隐私与安全性 → 完全磁盘访问权限”中允许 ACAN Studio，"
+            "然后完全退出并重新打开 ACAN Studio。\n\n"
+            "如果不希望授予该权限，也可以在设置中改为导入 Cookies.txt。"
+        )
+        self._write_log(message)
+        self._show_info(message)
 
     def show_detailed_logs(self):
         self.copy_logs()
@@ -3246,11 +3287,20 @@ class ACANCreatorApp(ctk.CTk):
         elif cookie_source == "浏览器" and self.settings.get("use_browser_cookie", False):
             display_name = "Chrome" if browser_label == "自动" else browser_label
             browser_ok = self._browser_available(browser_label)
-            add_check(
-                browser_ok,
-                f"{display_name} Cookie 已启用（下载时验证）" if browser_ok else f"{display_name} 未检测到",
-                f"{display_name} 未检测到",
-            )
+            if not browser_ok:
+                add_check(False, f"{display_name} 未检测到", f"{display_name} 未检测到")
+            else:
+                cookie_status, _ = self._browser_cookie_access_status(browser_label)
+                if cookie_status == "readable":
+                    add_check(True, f"{display_name} Cookie 数据库可读取（登录状态下载时验证）")
+                elif cookie_status == "permission_denied":
+                    add_check(
+                        False,
+                        f"{display_name} Cookie 无读取权限",
+                        f"请在完全磁盘访问权限中允许 ACAN Studio 读取 {display_name} Cookie",
+                    )
+                else:
+                    add_check(False, f"{display_name} Cookie 数据库未找到", f"{display_name} Cookie 数据库未找到")
         else:
             add_check(True, "Cookie 未启用（可选）")
 
@@ -3282,15 +3332,14 @@ class ACANCreatorApp(ctk.CTk):
         if cookie_source != "浏览器" or not self.settings.get("use_browser_cookie", False):
             return False
 
-        return any(path.exists() and os.access(path, os.R_OK) for path in self._chrome_cookie_paths())
+        browser_label = self.settings.get("browser", "自动")
+        status, _ = self._browser_cookie_access_status(browser_label)
+        return status == "readable"
 
     @staticmethod
-    def _chrome_cookie_paths():
-        return [
-            Path.home() / "Library/Application Support/Google/Chrome/Default/Cookies",
-            Path.home() / "Library/Application Support/Google/Chrome/Profile 1/Cookies",
-            Path.home() / "Library/Application Support/Google/Chrome/Profile 2/Cookies",
-        ]
+    def _browser_cookie_access_status(browser_label):
+        browser = BROWSER_CHOICES.get(browser_label, "chrome")
+        return browser_cookie_access_status(browser)
 
     @staticmethod
     def _embedded_resource_roots():

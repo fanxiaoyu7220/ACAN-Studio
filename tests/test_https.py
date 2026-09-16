@@ -72,6 +72,14 @@ class HTTPSRegressionTests(unittest.TestCase):
         self.assertIn("403", message)
         self.assertNotIn("yt-dlp -U", message)
 
+    def test_browser_cookie_permission_error_takes_precedence_for_douyin(self):
+        output = ("Fresh cookies (not necessarily logged in) are needed\n"
+                  "could not find chrome cookies database")
+        message = platform_stage_suggestion("抖音", "下载", output)
+
+        self.assertIn("完全磁盘访问权限", message)
+        self.assertIn("Cookies.txt", message)
+
     def test_certificate_error_takes_precedence_over_cookie_hint(self):
         message = platform_stage_suggestion("抖音", "下载", "CERTIFICATE_VERIFY_FAILED; Fresh cookies")
         self.assertIn("证书", message)

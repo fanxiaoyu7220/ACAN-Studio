@@ -21,6 +21,13 @@ WEIBO_VISITOR_ERROR_MESSAGE = "微博把下载请求跳转到了登录/访客验
 DOUYIN_COOKIE_PARSE_ERROR_KEYWORDS = ("fresh cookies", "failed to parse json", "failed to download web detail json")
 DOUYIN_UNSUPPORTED_ERROR_KEYWORDS = ("unsupported url",)
 DOUYIN_NETWORK_ERROR_KEYWORDS = ("http error", "timeout", "connection")
+BROWSER_COOKIE_DATABASE_ERROR_KEYWORDS = (
+    "could not find chrome cookies database",
+    "could not find edge cookies database",
+    "could not find firefox cookies database",
+    "authorization denied",
+    "operation not permitted",
+)
 
 
 def _is_login_or_cookie_error(output: str) -> bool:
@@ -39,6 +46,10 @@ def platform_stage_suggestion(platform_name: str, stage: str, output: str) -> st
     normalized_output = (output or "").lower()
     if "certificate_verify_failed" in normalized_output:
         return "HTTPS 证书校验失败。请使用包含信任证书的新版 ACAN Studio；如仍失败，请检查系统时间和网络代理的证书配置。"
+    if any(token in normalized_output for token in BROWSER_COOKIE_DATABASE_ERROR_KEYWORDS):
+        return ("macOS 已阻止 ACAN Studio 读取浏览器 Cookie 数据库。请在“系统设置 → 隐私与安全性 → "
+                "完全磁盘访问权限”中允许 ACAN Studio，然后完全退出并重新打开应用；"
+                "也可以在 ACAN Studio 设置中改为导入 Cookies.txt。")
     if platform_name == "YouTube":
         javascript_error_tokens = (
             "n challenge solving failed",
