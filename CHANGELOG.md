@@ -17,6 +17,8 @@ Further changes after 1.3.2 will be recorded here.
 - Add targeted Chinese recovery guidance for Douyin cookie retries and a
   settings shortcut to macOS Full Disk Access.
 - Recognize both legacy `Cookies` and Chromium `Network/Cookies` locations.
+- Keep Intel packaging working on Apple Silicon hosts whose current Xcode
+  command-line tools contain arm64-only Swift and Mach-O helper components.
 
 ## [1.3.1] — 2026-09-08
 

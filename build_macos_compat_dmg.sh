@@ -112,6 +112,16 @@ export ACAN_TARGET_ARCH="$TARGET_ARCH"
 export ACAN_MACOSX_DEPLOYMENT_TARGET="12.0"
 export ACAN_VERSION="$VERSION"
 export ACAN_PYINSTALLER_CONFIG_DIR="$PWD/.pyinstaller-cache/$TARGET_ARCH"
+export PYINSTALLER_CONFIG_DIR="$ACAN_PYINSTALLER_CONFIG_DIR"
+
+if [ "$TARGET_ARCH" = "x86_64" ] && [ "$(uname -m)" = "arm64" ]; then
+  # Xcode/Command Line Tools on Apple Silicon can ship arm64-only xcrun
+  # libraries. PyInstaller runs under Rosetta for an Intel build, so route
+  # Mach-O inspection and editing through the native arm64 system tools.
+  MACHO_TOOL_SHIMS="$PWD/packaging/macos-arm-tool-shims"
+  chmod +x "$MACHO_TOOL_SHIMS/lipo" "$MACHO_TOOL_SHIMS/otool" "$MACHO_TOOL_SHIMS/install_name_tool"
+  export PATH="$MACHO_TOOL_SHIMS:$PATH"
+fi
 
 echo "正在构建 ACAN Studio $VERSION（$TARGET_ARCH，macOS 12+）..."
 ./build_dmg.sh

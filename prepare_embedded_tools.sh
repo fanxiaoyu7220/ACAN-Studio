@@ -13,7 +13,7 @@ YTDLP_VERSION="2026.8.19"
 YTDLP_MGTV_PATCH_MARKER="ACAN_MGTV_PATCH_V2"
 WHISPER_MODEL_DIR="$PWD/.pyinstaller-cache/models/faster-whisper-base"
 TARGET_ARCH="${ACAN_TARGET_ARCH:-$(uname -m)}"
-VISION_OCR_SOURCE="$PWD/packaging/acan_vision_ocr.swift"
+VISION_OCR_SOURCE="$PWD/packaging/acan_vision_ocr.m"
 PYINSTALLER_RUNNER="$PWD/packaging/run_pyinstaller.py"
 PORTABLE_FFMPEG_RELEASE="b6.1.1"
 PORTABLE_TOOLS_CACHE="$PWD/.pyinstaller-cache/portable-tools/$PORTABLE_FFMPEG_RELEASE/$TARGET_ARCH"
@@ -176,10 +176,15 @@ if [ ! -f "$VISION_OCR_SOURCE" ]; then
 fi
 
 echo "正在生成内置 macOS Vision OCR（$TARGET_ARCH，macOS $MACOSX_DEPLOYMENT_TARGET+）..."
-xcrun swiftc \
-  -O \
+xcrun clang \
+  -fobjc-arc \
+  -O2 \
   -target "${TARGET_ARCH}-apple-macos${MACOSX_DEPLOYMENT_TARGET}" \
+  -isysroot "$(xcrun --sdk macosx --show-sdk-path)" \
   "$VISION_OCR_SOURCE" \
+  -framework Foundation \
+  -framework AppKit \
+  -framework Vision \
   -o "$BUNDLE_ROOT/tools/acan-vision-ocr"
 
 echo "正在生成独立 yt-dlp..."
