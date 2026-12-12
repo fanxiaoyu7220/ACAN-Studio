@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -81,7 +82,8 @@ class AuthManagerTests(unittest.TestCase):
             self.assertEqual(manager.current_user.phone, "13800138000")
             self.assertEqual(manager.current_user.plan, "free")
             self.assertTrue(session_path.exists())
-            self.assertEqual(session_path.stat().st_mode & 0o777, 0o600)
+            if os.name == "posix":
+                self.assertEqual(session_path.stat().st_mode & 0o777, 0o600)
 
             dup = manager.register("13800138000", "secret123")
             self.assertFalse(dup.ok)

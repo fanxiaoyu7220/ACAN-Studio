@@ -19,7 +19,8 @@ class HTTPSRegressionTests(unittest.TestCase):
     def test_bundle_supplies_roots_when_python_default_path_is_absent(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"SSL_CERT_FILE": directory + "/absent.pem", "SSL_CERT_DIR": directory}):
-                self.assertEqual(ssl.create_default_context().cert_store_stats()["x509_ca"], 0)
+                if os.name == "posix":
+                    self.assertEqual(ssl.create_default_context().cert_store_stats()["x509_ca"], 0)
                 context = create_https_context()
                 self.assertGreater(context.cert_store_stats()["x509_ca"], 0)
                 self.assertTrue(context.check_hostname)
