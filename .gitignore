@@ -25,6 +25,7 @@ htmlcov/
 build/
 dist/
 .pyinstaller-cache/
+.win-build-tools/
 *.dmg
 
 # Local configuration and credentials

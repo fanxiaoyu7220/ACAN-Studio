@@ -6,13 +6,6 @@ from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 
-MGTV_SVIP_FILTERS = (
-    "mgtv_purview = 200",
-    "!mgtv_access_hint",
-    "mgtv_access_hint !*= SVIP",
-)
-
-
 def clean_url_parameters(url: str) -> str:
     """Remove query and fragment parameters from a URL."""
 
@@ -145,21 +138,80 @@ def build_yt_dlp_download_attempts(
             "--referer", "https://www.mgtv.com/",
             "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
         ]
-        access_filter = [item for expression in MGTV_SVIP_FILTERS for item in ("--match-filter", expression)]
         attempts = []
         if cookies:
             attempts.append(
                 (
                     f"{engine_name}：芒果TV第一次尝试：使用设置中的登录态",
-                    ["yt-dlp", *cookies, *browser_headers, *access_filter, *base_command[1:]],
+                    [
+                        "yt-dlp",
+                        *cookies,
+                        *browser_headers,
+                        "--print", "before_dl:ACAN_MGTV_PURVIEW=%(mgtv_purview|未知)s",
+                        *base_command[1:],
+                    ],
                 )
             )
+            # A failed authenticated request must not silently fall back to an
+            # anonymous request. MangoTV commonly exposes only a 2/5-minute
+            # preview to anonymous clients, which previously looked like a
+            # successful download until the post-download duration check.
+            return attempts
         attempts.append(
             (
                 f"{engine_name}：芒果TV标准下载",
-                ["yt-dlp", *browser_headers, *access_filter, *base_command[1:]],
+                [
+                    "yt-dlp",
+                    *browser_headers,
+                    "--print", "before_dl:ACAN_MGTV_PURVIEW=%(mgtv_purview|未知)s",
+                    *base_command[1:],
+                ],
             )
         )
         return attempts
 
     return [(engine_name, ["yt-dlp", *cookies, *base_command[1:]] if cookies else base_command)]
+
+
+def build_subtitle_attempts(
+    platform,
+    url: str,
+    subtitle_dir: str | Path,
+    *,
+    cookie_args=(),
+    deno_path: str | None = None,
+) -> list[tuple[str, list[str]]]:
+    """Build ordered yt-dlp subtitle attempts without leaking browser cookies."""
+
+    platform_name = platform.get("name", "Other")
+    subtitle_template = str(
+        Path(subtitle_dir)
+        / "%(uploader|未知作者).100B"
+        / "%(upload_date|未知日期)s_%(title).200B.%(ext)s"
+    )
+    javascript_args = ["--js-runtimes", f"deno:{deno_path}"] if platform_name == "YouTube" and deno_path else []
+    base_command = [
+        "yt-dlp",
+        *javascript_args,
+        "--skip-download",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs",
+        "zh-Hans,zh-CN,zh,en",
+        "--convert-subs",
+        "srt",
+        "-o",
+        subtitle_template,
+        url,
+    ]
+    cookies = list(cookie_args or ())
+
+    if platform_name == "抖音":
+        attempts = [("字幕提取：直接尝试", base_command)]
+        if cookies:
+            attempts.append(("字幕提取：使用设置中的 Cookie 重试", ["yt-dlp", *cookies, *base_command[1:]]))
+        return attempts
+
+    return [
+        ("提取字幕", ["yt-dlp", *cookies, *base_command[1:]] if cookies else base_command),
+    ]

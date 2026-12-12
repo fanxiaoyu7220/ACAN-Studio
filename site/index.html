@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>光匣 LumaBox — Mac & Windows 视频素材收集与本地创作工坊</title>
+  <meta name="description" content="光匣 LumaBox 是一款专为 macOS 与 Windows 创作者打造的视频素材收集与本地处理工具。支持 YouTube、B站、抖音、小红书、微博、芒果TV 高清提取，内置 4K 硬件增强、精准体积压缩、离线语音转文字与无损音频提取。">
+  <meta name="keywords" content="光匣,LumaBox,Mac视频下载,Windows视频下载,视频素材收集,B站视频下载,抖音无水印下载,小红书素材,芒果TV下载,4K画质增强,离线语音转文字,Whisper字幕,剪辑工具">
+  <meta name="author" content="LumaBox">
+  <meta name="robots" content="index, follow">
+  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="apple-touch-icon" href="assets/logo.png">
+
+  <!-- Open Graph / Social Share -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="光匣 LumaBox — Mac 视频素材收集与本地创作工坊">
+  <meta property="og:description" content="把全网灵感装进你的光匣。支持多平台高清视频提取、4K 硬件画质增强、精准压缩与离线语音转文字，100% 本地运行。">
+  <meta property="og:image" content="assets/logo.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="光匣 LumaBox — Mac 视频素材收集与本地创作工坊">
+  <meta name="twitter:description" content="一站式 Mac 视频素材收集与本地创作工坊，支持多平台高清提取、4K 增强与离线语音转文字。">
+
+  <!-- Structured Data for Search Engines -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "光匣 LumaBox",
+    "alternateName": "LumaBox",
+    "operatingSystem": "macOS 11+, Windows 10/11 (64-bit)",
+    "applicationCategory": "MultimediaApplication",
+    "softwareVersion": "1.3.5",
+    "description": "专为 macOS 创作者打造的视频素材收集与本地创作工坊，支持多平台高清视频素材提取、4K 硬件画质增强、精准体积压缩与离线语音转文字。",
+    "offers": {
+      "@type": "AggregateOffer",
+      "priceCurrency": "CNY",
+      "lowPrice": "0",
+      "highPrice": "199",
+      "offerCount": "4"
+    }
+  }
+  </script>
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Ambient Aurora Backdrop -->
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- Navigation -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <img src="assets/logo.png" alt="光匣 LumaBox 图标" class="brand-logo">
+        <div class="brand-copy">
+          <strong>LumaBox</strong>
+          <span>光匣 · 素材工坊</span>
+        </div>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#features">核心功能</a>
+        <a href="#workflow">使用流程</a>
+        <a href="#pricing">会员方案</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+      <div class="nav-cta">
+        <a href="#download" class="btn btn-aurora btn-sm">免费下载</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="hero-badge">
+          <span class="badge-dot"></span>
+          <span>v1.3.5 现已发布 · 支持 macOS 与 Windows 双平台</span>
+        </div>
+        <h1 class="hero-title">
+          把全网灵感，<br>
+          <span class="text-gradient">装进你的光匣</span>
+        </h1>
+        <p class="hero-sub">
+          专为短视频与影视剪辑创作者打造的跨平台素材收集与本地创作工坊。<br>
+          一键提取高清剪辑友好 MP4，内置 4K 画质增强、精准体积压缩与离线语音转文字。
+        </p>
+
+        <div id="download" class="hero-actions">
+          <a id="btn-download-mac" href="#download-mac" class="btn btn-aurora btn-lg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+            下载 macOS 版 (.dmg)
+          </a>
+          <a id="btn-download-win" href="#download-win" class="btn btn-glass btn-lg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>
+            </svg>
+            下载 Windows 版 (.exe)
+          </a>
+        </div>
+
+        <p class="hero-meta">
+          支持 macOS 11+ (M1–M4) 与 Windows 10/11 (64位) · 每日免费体验 5 次 · 100% 本地运行零上传
+        </p>
+
+        <!-- Product Showcase Mockup -->
+        <div class="app-showcase" aria-label="光匣 LumaBox 桌面界面预览">
+          <div class="window-bar">
+            <div class="traffic-lights">
+              <span class="tl red"></span>
+              <span class="tl yellow"></span>
+              <span class="tl green"></span>
+            </div>
+            <span class="window-title">光匣 · LumaBox v1.3.5</span>
+            <span class="window-pill">VideoToolbox 硬件加速</span>
+          </div>
+          <div class="window-body">
+            <aside class="mock-sidebar">
+              <div class="mock-brand">
+                <img src="assets/logo.png" alt="LumaBox" width="28" height="28">
+                <div>
+                  <strong>LumaBox</strong>
+                  <span>光匣 · v1.3.5</span>
+                </div>
+              </div>
+              <div class="mock-nav">
+                <div class="mock-nav-item active">视频素材提取</div>
+                <div class="mock-nav-item">本地创作工坊</div>
+                <div class="mock-nav-item">系统与权限状态</div>
+              </div>
+              <div class="mock-account">
+                <div class="mock-avatar">光</div>
+                <div>
+                  <strong>创作者</strong>
+                  <span>Pro 会员 · 无限次畅用</span>
+                </div>
+              </div>
+            </aside>
+            <div class="mock-main">
+              <div class="mock-card">
+                <div class="mock-card-head">
+                  <span>支持粘贴任意视频链接</span>
+                  <span class="mock-tag">自动识别平台</span>
+                </div>
+                <div class="mock-input">https://www.bilibili.com/video/BV1...</div>
+                <div class="mock-modes">
+                  <span class="mock-mode active">高清视频 MP4</span>
+                  <span class="mock-mode">提取音频 MP3</span>
+                  <span class="mock-mode">离线语音转文字</span>
+                  <span class="mock-mode">4K 超清增强</span>
+                </div>
+              </div>
+              <div class="mock-dock">
+                <div class="mock-dock-top">
+                  <span>正在封装剪辑友好 MP4（H.264 + AAC）</span>
+                  <strong>92.4%</strong>
+                </div>
+                <div class="mock-bar"><div class="mock-bar-fill"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Supported Platforms -->
+    <section class="platforms">
+      <div class="container">
+        <p class="platforms-label">一站式支持主流创作素材平台</p>
+        <div class="platform-pills">
+          <span class="platform-pill">YouTube</span>
+          <span class="platform-pill">Bilibili B站</span>
+          <span class="platform-pill">抖音 Douyin</span>
+          <span class="platform-pill">小红书</span>
+          <span class="platform-pill">微博视频</span>
+          <span class="platform-pill">芒果TV</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Section -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-eyebrow">核心能力</span>
+          <h2>从收集素材到进入剪辑，一步到位</h2>
+          <p>免去复杂的命令行与零散的网页工具，把剪辑前最耗时的准备工作浓缩进一个高颜值桌面应用。</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="feature-card">
+            <div class="icon-well well-cyan">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="14" rx="3"/><polygon points="10 8.5 15 11 10 13.5 10 8.5" fill="currentColor" stroke="none"/><path d="M8 21h8"/>
+              </svg>
+            </div>
+            <h3>剪辑友好 MP4 直出</h3>
+            <p>自动检测流编码，兼容格式零损耗封装，非兼容编码调用 macOS 硬件加速转码为 H.264 + AAC，拖进剪映、PR、Final Cut Pro 绝不报错。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-well well-purple">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l2.2 5.3L20 10.5l-5.8 2.2L12 18l-2.2-5.3L4 10.5l5.8-2.2L12 3z"/>
+              </svg>
+            </div>
+            <h3>4K 超清画质增强</h3>
+            <p>内置 Lanczos 4K 放大与轻量降噪锐化滤镜，配合 Apple VideoToolbox 硬件加速，把模糊影视 CUT 与旧素材修复得清透锐利。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-well well-pink">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3z"/><path d="M19 11a7 7 0 0 1-14 0"/><path d="M12 18v3"/>
+              </svg>
+            </div>
+            <h3>离线语音转文字（Whisper）</h3>
+            <p>内置 faster-whisper 语音识别模型，无需联网、不花 API 费用，自动输出带时间轴的 SRT 字幕与纯文本逐字稿。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-well well-amber">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/>
+              </svg>
+            </div>
+            <h3>精准目标体积压缩</h3>
+            <p>输入想要的文件大小（如 150MB / 270MB），自动计算两遍编码目标码率，在满足平台上传限制的同时最大程度保留画质。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-well well-emerald">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+              </svg>
+            </div>
+            <h3>无损音频提取与 WAV 转换</h3>
+            <p>支持从在线链接或本地视频快速提取 MP3，并可一键转换为 16-bit PCM 无损 WAV，彻底解决音频音画不同步问题。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-well well-blue">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+            </div>
+            <h3>100% 本地运行 · 隐私安全</h3>
+            <p>所有视频下载、Cookie 登录态、转码与识别都在你的 Mac 本机完成，素材绝不经过第三方中转服务器，速度跑满本地宽带。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Step Workflow -->
+    <section id="workflow" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-eyebrow">三步上手</span>
+          <h2>3 分钟开启高效素材工作流</h2>
+        </div>
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">01</span>
+            <h3>下载安装 LumaBox</h3>
+            <p>下载 macOS DMG 安装包，将光匣图标拖入「应用程序」文件夹即可打开，内置全部运行环境，零命令行配置。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">02</span>
+            <h3>手机号免费体验</h3>
+            <p>打开软件即可通过手机号快速注册登录，免费版每天赠送 5 次全功能体验额度，满意再升级。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">03</span>
+            <h3>兑换码一键激活 Pro</h3>
+            <p>购买 Pro 兑换码后，在软件左下角「账号中心」粘贴 <code>LUMA-XXXX-...</code> 即可立即解锁无限次畅用。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pricing Section -->
+    <section id="pricing" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-eyebrow">会员方案</span>
+          <h2>透明定价，按需选择</h2>
+          <p>免费版即可体验全部核心功能，升级 Pro 解锁每日无限次提取与本地工坊加速。</p>
+        </div>
+
+        <div class="pricing-grid">
+          <div class="price-card">
+            <div class="price-head">
+              <h3>免费体验版</h3>
+              <p>适合轻度收集与先行体验</p>
+            </div>
+            <div class="price-amount">
+              <span class="currency">¥</span><strong>0</strong><span class="unit">/ 永久</span>
+            </div>
+            <ul class="price-list">
+              <li>每日 5 次全功能免费额度</li>
+              <li>多平台高清视频提取</li>
+              <li>4K 增强 / 压制 / 语音转文字</li>
+              <li>100% 本地隐私运行</li>
+            </ul>
+            <a href="#download" class="btn btn-glass btn-block">免费下载体验</a>
+          </div>
+
+          <div class="price-card">
+            <div class="price-head">
+              <h3>Pro 月卡</h3>
+              <p>短期项目与高频剪辑首选</p>
+            </div>
+            <div class="price-amount">
+              <span class="currency">¥</span><strong>19.9</strong><span class="unit">/ 30 天</span>
+            </div>
+            <ul class="price-list">
+              <li>无限次视频提取与音频提取</li>
+              <li>无限次 4K 硬件画质增强</li>
+              <li>无限次离线 Whisper 转文字</li>
+              <li>兑换码即时生效，支持续费叠加</li>
+            </ul>
+            <button type="button" class="btn btn-glass btn-block btn-buy" data-plan="Pro 月卡（30 天）" data-price="¥19.9">获取月卡兑换码</button>
+          </div>
+
+          <div class="price-card featured">
+            <span class="featured-tag">创作者最受欢迎</span>
+            <div class="price-head">
+              <h3>Pro 年卡</h3>
+              <p>折合仅 ¥12.4 / 月，省下 38%</p>
+            </div>
+            <div class="price-amount">
+              <span class="currency">¥</span><strong>149</strong><span class="unit">/ 365 天</span>
+            </div>
+            <ul class="price-list">
+              <li>包含 Pro 全部无限次权益</li>
+              <li>全年免费版本更新与平台适配</li>
+              <li>优先响应新平台解析支持</li>
+              <li>兑换码即时生效，支持续费叠加</li>
+            </ul>
+            <button type="button" class="btn btn-aurora btn-block btn-buy" data-plan="Pro 年卡（365 天）" data-price="¥149">获取年卡兑换码</button>
+          </div>
+
+          <div class="price-card">
+            <div class="price-head">
+              <h3>Pro 永久买断</h3>
+              <p>早鸟限时特惠，一次付费终身畅用</p>
+            </div>
+            <div class="price-amount">
+              <span class="currency">¥</span><strong>199</strong><span class="unit">/ 永久</span>
+            </div>
+            <ul class="price-list">
+              <li>终身无限次使用全部核心功能</li>
+              <li>无需再续费，永不过期</li>
+              <li>1 对 1 使用配置答疑支持</li>
+              <li>后续优先体验新功能内测</li>
+            </ul>
+            <button type="button" class="btn btn-glass btn-block btn-buy" data-plan="Pro 永久买断" data-price="¥199">获取永久兑换码</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Section -->
+    <section id="faq" class="section section-alt">
+      <div class="container faq-container">
+        <div class="section-head">
+          <span class="section-eyebrow">常见问题</span>
+          <h2>关于光匣 LumaBox，你可能想了解</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>支持哪些 Mac 电脑？需要自己安装 FFmpeg 或 Python 吗？</summary>
+            <p>支持所有 Apple Silicon 芯片（M1 / M2 / M3 / M4）且系统为 macOS 11 及以上的 Mac 电脑。软件已经内置了 yt-dlp、FFmpeg、Deno 与 Whisper 语音识别模型，下载打开即可直接用，无需任何命令行配置。</p>
+          </details>
+          <details class="faq-item">
+            <summary>购买兑换码后如何激活 Pro 会员？</summary>
+            <p>打开光匣 LumaBox → 点击左下角账号卡片登录你的手机号 → 在「使用兑换码升级 / 续费 Pro 会员」输入框粘贴 <code>LUMA-XXXX-XXXX-XXXX-XXXX</code> 并点击「立即兑换」，1 秒内自动生效。</p>
+          </details>
+          <details class="faq-item">
+            <summary>为什么有些平台（如芒果TV、B站大会员）需要导入 Cookies.txt？</summary>
+            <p>部分平台的完整版正片或 1080P/4K 高码率需要验证你自己的账号登录态。LumaBox 支持在「偏好设置」里导入你本机导出的 Cookies.txt，文件仅保存在你自己的电脑本地（600 权限），绝不会上传到任何服务器。</p>
+          </details>
+          <details class="faq-item">
+            <summary>首次打开 macOS 提示“无法验证开发者”怎么办？</summary>
+            <p>如果下载的是早期内测版安装包，在「应用程序」里右键点击 LumaBox 选择「打开」即可放行一次；正式公证版发布后可直接双击打开。</p>
+          </details>
+          <details class="faq-item">
+            <summary>未来会推出 Windows 版本吗？</summary>
+            <p>会的！LumaBox 的核心引擎采用跨平台架构，Windows 版本正在规划中。关注我们的更新动态或联系客服即可第一时间获取内测通知。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/logo.png" alt="光匣 LumaBox" width="28" height="28">
+        <div>
+          <strong>光匣 · LumaBox</strong>
+          <p>专为创作者打造的 macOS 视频素材收集与本地创作工坊</p>
+        </div>
+      </div>
+      <div class="footer-meta">
+        <p>© 2026 LumaBox. 仅供个人学习、素材整理与合规二次创作使用。</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Download / Purchase Modal -->
+  <div id="info-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h3 id="modal-title">提示</h3>
+        <button id="modal-close" class="modal-close" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div class="modal-foot">
+        <button id="modal-ok" class="btn btn-aurora btn-sm" type="button">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

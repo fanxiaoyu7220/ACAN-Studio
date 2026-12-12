@@ -12,3 +12,4 @@ onnxruntime==1.19.2
 av==14.1.0
 numpy==1.26.4
 protobuf==4.25.8
+pywebview>=6.0

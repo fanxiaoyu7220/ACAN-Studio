@@ -6,3 +6,4 @@ pytesseract>=0.3.10
 yt-dlp[default]==2026.8.19
 yt-dlp-ejs==0.8.0
 faster-whisper>=1.2.1
+pywebview>=6.0

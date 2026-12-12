@@ -3,7 +3,7 @@ set -e
 
 cd "$(dirname "$0")"
 
-APP_NAME="ACAN Studio"
+APP_NAME="LumaBox"
 VERSION_FILE="$PWD/VERSION"
 if [ -n "${ACAN_VERSION:-}" ]; then
   VERSION="$ACAN_VERSION"
@@ -12,7 +12,7 @@ else
 fi
 TARGET_ARCH="${ACAN_TARGET_ARCH:-$(uname -m)}"
 APP_BUNDLE="dist/$APP_NAME.app"
-DMG_PATH="$PWD/dist/ACAN-Studio-${VERSION}-${TARGET_ARCH}.dmg"
+DMG_PATH="$PWD/dist/LumaBox-${VERSION}-${TARGET_ARCH}.dmg"
 EMBEDDED_TOOLS_DIR="$PWD/.pyinstaller-cache/embedded-tools"
 
 echo "正在准备内置后台工具..."

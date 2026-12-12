@@ -6,7 +6,41 @@ add creator-facing capabilities, and major releases may change workflows.
 
 ## [Unreleased]
 
-Further changes after 1.3.2 will be recorded here.
+Further changes after 1.3.5 will be recorded here.
+
+## [1.3.5] — 2026-10-29
+
+### Fixed
+
+- Remove the MangoTV `mgtv_purview` match filter because current yt-dlp exits
+  successfully and silently when that extractor-specific field rejects a
+  video, leaving no file and no useful error.
+- Keep authenticated downloads on the single logged-in attempt, log the
+  reported purview value for diagnosis, and rely on the existing media-duration
+  verification to quarantine 2/5-minute preview files instead of blocking
+  valid full streams before download.
+- Make macOS packaging check for the installed speech-recognition module without
+  importing the full runtime, avoiding an unnecessary build-time stall.
+
+## [1.3.4] — 2026-10-13
+
+### Fixed
+
+- Replace the unsupported parenthesized MangoTV match-filter expression from
+  1.3.3 with the valid `mgtv_purview = 200` access check.
+- Keep blocking anonymous preview streams while allowing authenticated accounts
+  whose MangoTV response grants full playback access.
+
+## [1.3.3] — 2026-10-12
+
+### Fixed
+
+- Combine MangoTV access checks into one all-conditions filter so an anonymous
+  2/5-minute preview cannot pass when the stream reports `mgtv_purview=101`.
+- Never fall back from a failed authenticated MangoTV request to an anonymous
+  preview request.
+- Stop before downloading when the selected browser Cookie database is blocked
+  by macOS, with direct guidance for Full Disk Access or Cookies.txt import.
 
 ## [1.3.2] — 2026-09-16
 
@@ -85,7 +119,10 @@ Further changes after 1.3.2 will be recorded here.
 - Added resilient YouTube transport fallbacks and Apple Silicon/Intel macOS
   compatibility packaging.
 
-[Unreleased]: https://github.com/fanxiaoyu7220/ACAN-Studio/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/fanxiaoyu7220/ACAN-Studio/compare/v1.3.5...HEAD
+[1.3.5]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.5
+[1.3.4]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.4
+[1.3.3]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.3
 [1.3.2]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.2
 [1.3.1]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.1
 [1.3.0]: https://github.com/fanxiaoyu7220/ACAN-Studio/releases/tag/v1.3.0

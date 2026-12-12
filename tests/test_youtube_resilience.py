@@ -81,6 +81,34 @@ class YouTubeResilienceTests(unittest.TestCase):
         self.assertIn("地区或版权限制", suggestion)
         self.assertIn("浏览器", suggestion)
 
+    def test_mgtv_authenticated_attempt_never_falls_back_to_anonymous_preview(self):
+        attempts = build_yt_dlp_download_attempts(
+            {"name": "芒果TV"},
+            "https://www.mgtv.com/b/899395/24579435.html",
+            Path("/tmp/ACAN Test"),
+            self.engine,
+            cookie_args=["--cookies-from-browser", "chrome"],
+        )
+
+        self.assertEqual(len(attempts), 1)
+        self.assertIn("--cookies-from-browser", attempts[0][1])
+        self.assertIn("登录态", attempts[0][0])
+
+    def test_mgtv_does_not_silently_filter_authenticated_download(self):
+        attempts = build_yt_dlp_download_attempts(
+            {"name": "芒果TV"},
+            "https://www.mgtv.com/b/899395/24579435.html",
+            Path("/tmp/ACAN Test"),
+            self.engine,
+            cookie_args=["--cookies-from-browser", "chrome"],
+        )
+
+        command = attempts[0][1]
+        self.assertNotIn("--match-filter", command)
+        self.assertNotIn("--break-match-filter", command)
+        self.assertIn("before_dl:ACAN_MGTV_PURVIEW=%(mgtv_purview|未知)s", command)
+        self.assertIn("--cookies-from-browser", command)
+
 
 if __name__ == "__main__":
     unittest.main()

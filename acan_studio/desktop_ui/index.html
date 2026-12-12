@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>光匣 · LumaBox</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Ambient Aurora Backdrop -->
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div class="app-frame">
+    <!-- Frosted Glass Left Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <img src="logo.png" class="brand-logo-img" alt="LumaBox">
+          <div>
+            <div class="brand-name-row">
+              <span class="brand-name">LumaBox</span>
+            </div>
+            <span id="version-badge" class="brand-ver">光匣 · v1.3.5</span>
+          </div>
+        </div>
+
+        <nav class="nav-list" role="tablist">
+          <button class="nav-item active" data-tab="online" type="button">
+            <span class="nav-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.55"/>
+                <path d="M12 8V15M12 15L9 12.2M12 15L15 12.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>视频提取</span>
+          </button>
+
+          <button class="nav-item" data-tab="local" type="button">
+            <span class="nav-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3L14.2 8.8L20 11L14.2 13.2L12 19L9.8 13.2L4 11L9.8 8.8L12 3Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+                <circle cx="18.5" cy="5.5" r="1.2" fill="currentColor"/>
+              </svg>
+            </span>
+            <span>本地工坊</span>
+          </button>
+
+          <button class="nav-item" data-tab="env" type="button">
+            <span class="nav-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3L19 6V11.5C19 16.2 16 19.6 12 21C8 19.6 5 16.2 5 11.5V6L12 3Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+                <path d="M9.2 12.1L11.1 14L15 10.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>系统状态</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-bottom">
+        <!-- Account Glass Card -->
+        <button id="btn-account" class="sidebar-account" type="button">
+          <div id="account-avatar" class="avatar-circle">L</div>
+          <div class="account-meta">
+            <div class="account-top-line">
+              <span id="account-label" class="account-name">登录 / 注册</span>
+              <span id="account-badge" class="account-badge">未登录</span>
+            </div>
+            <span id="account-sub" class="account-sub">登录解锁每日免费额度</span>
+          </div>
+        </button>
+
+        <!-- Quick Utility Row -->
+        <div class="sidebar-utils">
+          <button id="btn-open-library" class="util-btn" type="button" title="打开素材库">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M3 7.5C3 6.1 4.1 5 5.5 5H9.6L11.4 7H18.5C19.9 7 21 8.1 21 9.5V16.5C21 17.9 19.9 19 18.5 19H5.5C4.1 19 3 17.9 3 16.5V7.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            </svg>
+            <span>素材库</span>
+          </button>
+          <button id="btn-toggle-log" class="util-btn" type="button" title="查看后台运行日志">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M8 9.5L10.8 12L8 14.5M12.5 14.5H16" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>日志</span>
+          </button>
+          <button id="btn-open-settings" class="util-btn" type="button" title="偏好设置">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M5 7H19M5 12H19M5 17H19" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <circle cx="9" cy="7" r="2.2" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="15" cy="12" r="2.2" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="10.5" cy="17" r="2.2" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+            <span>设置</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Luminous Content Canvas -->
+    <main class="canvas">
+      <!-- Top Minimal Status Strip -->
+      <header class="canvas-header">
+        <div>
+          <h1 id="page-title" class="page-title">视频素材提取</h1>
+          <p id="page-subtitle" class="page-subtitle">支持 YouTube · B站 · 抖音 · 小红书 · 微博 · 芒果TV</p>
+        </div>
+        <div id="status-pill" class="status-pill status-idle">
+          <span class="status-dot"></span>
+          <span id="status-text">准备就绪</span>
+        </div>
+      </header>
+
+      <!-- Scrollable View Area -->
+      <div class="canvas-body">
+        <!-- TAB 1: Online Video Extraction -->
+        <section id="tab-online" class="tab-panel active">
+          <!-- Floating Glass Link Input -->
+          <div class="glass-composer">
+            <textarea id="url-input" rows="3" placeholder="粘贴视频链接或手机分享整段文案，自动识别平台与内容类型..."></textarea>
+            <div class="composer-bar">
+              <div class="composer-badges">
+                <span id="platform-badge" class="soft-chip">等待粘贴链接</span>
+                <span id="content-type-badge" class="soft-chip soft-chip-dim">类型：未知</span>
+              </div>
+              <div class="composer-actions">
+                <button id="btn-clear-url" class="btn btn-ghost btn-sm" type="button">清空</button>
+                <button id="btn-start-online" class="btn btn-aurora" type="button">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                  </svg>
+                  <span>开始处理</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode Tiles -->
+          <div class="section-label-row">
+            <span class="section-label">选择处理方式</span>
+            <span id="library-path-top" class="path-whisper">素材库：~/Movies/Creator</span>
+          </div>
+
+          <div id="mode-pills" class="mode-cards">
+            <button class="mode-card active" data-mode="下载视频" type="button">
+              <div class="tile-icon well-indigo">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <rect x="4" y="4" width="16" height="16" rx="5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M12 8.2V14.8M12 14.8L9.2 12M12 14.8L14.8 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>原画下载</strong>
+                <span>保存高画质原视频</span>
+              </div>
+            </button>
+
+            <button class="mode-card" data-mode="下载并修复" type="button">
+              <div class="tile-icon well-violet">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <rect x="3.5" y="5" width="17" height="14" rx="3.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M10.2 9.5L14.8 12L10.2 14.5V9.5Z" fill="currentColor"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>剪映兼容 MP4</strong>
+                <span>H.264 + AAC 快速封装</span>
+              </div>
+            </button>
+
+            <button class="mode-card" data-mode="音频转文字" type="button">
+              <div class="tile-icon well-sky">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <path d="M5 12V12.01M8.5 8.5V15.5M12 6V18M15.5 9V15M19 11V13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>音频转文字</strong>
+                <span>Whisper 输出 SRT + TXT</span>
+              </div>
+            </button>
+
+            <button class="mode-card" data-mode="画面文字 OCR" type="button">
+              <div class="tile-icon well-rose">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <rect x="4" y="4" width="16" height="16" rx="4.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M8.5 9.5H15.5M12 9.5V15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>画面文字 OCR</strong>
+                <span>智能去重识别画面字幕</span>
+              </div>
+            </button>
+
+            <button class="mode-card" data-mode="提取字幕" type="button">
+              <div class="tile-icon well-indigo">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <rect x="3.5" y="5.5" width="17" height="13" rx="3.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M7.5 13H13.5M7.5 15.8H16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>提取官方字幕</strong>
+                <span>抓取平台已有中英字幕</span>
+              </div>
+            </button>
+
+            <button class="mode-card" data-mode="图文提取模式" type="button">
+              <div class="tile-icon well-rose">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <rect x="4" y="4" width="16" height="16" rx="4" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.5"/>
+                  <circle cx="9.2" cy="9.2" r="1.4" fill="currentColor"/>
+                  <path d="M5.5 16.5L10.2 12L13.5 15L15.8 13L18.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>图文笔记保存</strong>
+                <span>归档小红书 / 抖音图文</span>
+              </div>
+            </button>
+
+            <button class="mode-card mode-card-hero" data-mode="下载 + 修复 + 字幕 + OCR + 音频转文字" type="button">
+              <div class="tile-icon well-aurora">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+                  <path d="M13 3L5.5 13H12L11 21L18.5 11H12L13 3Z" fill="white" fill-opacity="0.24" stroke="white" stroke-width="1.55" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="tile-text">
+                <strong>一键全流程自动化</strong>
+                <span>下载原片 → 剪映兼容 MP4 → 提取字幕 → 画面 OCR → Whisper 语音转写</span>
+              </div>
+              <span class="hero-tag">ALL-IN-ONE</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- TAB 2: Local Creative Studio -->
+        <section id="tab-local" class="tab-panel">
+          <div class="local-grid">
+            <button id="btn-enhance-4k" class="studio-card studio-card-wide" type="button">
+              <div class="studio-icon well-aurora">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 3L14.4 9.2L20.6 11.6L14.4 14L12 20.2L9.6 14L3.4 11.6L9.6 9.2L12 3Z" fill="white" fill-opacity="0.22" stroke="white" stroke-width="1.5" stroke-linejoin="round"/>
+                  <circle cx="18.5" cy="5.5" r="1.2" fill="white"/>
+                </svg>
+              </div>
+              <div class="studio-body">
+                <div class="studio-title-row">
+                  <strong>修复画质 4K</strong>
+                  <span class="soft-chip">VideoToolbox 硬编加速</span>
+                </div>
+                <p>选择本地影视 CUT 或模糊素材，支持快速增强与 4K 超清降噪锐化导出</p>
+              </div>
+            </button>
+
+            <button id="btn-compress" class="studio-card" type="button">
+              <div class="studio-icon well-sky">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
+                  <rect x="4" y="4" width="16" height="16" rx="4.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M9 9L11.5 11.5M11.5 11.5H9.2M11.5 11.5V9.2M15 15L12.5 12.5M12.5 12.5H14.8M12.5 12.5V14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="studio-body">
+                <strong>按目标大小压缩</strong>
+                <p>指定 150 / 200 / 270MB，两遍编码精准控体积</p>
+              </div>
+            </button>
+
+            <button id="btn-local-transcript" class="studio-card" type="button">
+              <div class="studio-icon well-violet">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
+                  <rect x="9" y="4" width="6" height="10" rx="3" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M6.5 11.5C6.5 14.5 9 17 12 17C15 17 17.5 14.5 17.5 11.5M12 17V20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="studio-body">
+                <strong>本地视频转文字</strong>
+                <p>离线 faster-whisper 识别采访与口播，输出 SRT/TXT</p>
+              </div>
+            </button>
+
+            <button id="btn-extract-mp3" class="studio-card" type="button">
+              <div class="studio-icon well-indigo">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
+                  <path d="M9.5 17V6.5L18.5 4.8V15" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle cx="7" cy="17" r="2.5" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/>
+                  <circle cx="16" cy="15" r="2.5" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/>
+                </svg>
+              </div>
+              <div class="studio-body">
+                <strong>视频提取 MP3</strong>
+                <p>从本地视频快速分离高品质 MP3 音频轨道</p>
+              </div>
+            </button>
+
+            <button id="btn-mp3-wav" class="studio-card" type="button">
+              <div class="studio-icon well-rose">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
+                  <path d="M4.5 12H7L9 7.5L12 16.5L14.8 9L17 12H19.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="studio-body">
+                <strong>MP3 转 WAV</strong>
+                <p>无损转换 16-bit PCM WAV，剪辑软件高兼容</p>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <!-- TAB 3: Environment & Diagnostics -->
+        <section id="tab-env" class="tab-panel">
+          <div class="glass-panel">
+            <div class="panel-head">
+              <div>
+                <h2>核心引擎与授权状态</h2>
+                <p class="panel-sub">内置后台工具由 LumaBox 自动管理，无需额外配置</p>
+              </div>
+              <div class="panel-actions">
+                <button id="btn-refresh-cookie" class="btn btn-glass btn-sm" type="button">校验 Cookie</button>
+                <button id="btn-recheck-env" class="btn btn-glass btn-sm" type="button">重新检测</button>
+              </div>
+            </div>
+            <div id="env-grid" class="env-grid">
+              <div class="env-item">检测中...</div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Floating Bottom Task Dock (Appears subtly when idle, illuminates when active) -->
+      <footer id="task-dock" class="task-dock">
+        <div class="dock-main">
+          <div class="dock-top">
+            <span id="progress-label" class="dock-title">准备就绪</span>
+            <span id="progress-pct" class="dock-pct"></span>
+          </div>
+          <div class="dock-track">
+            <div id="progress-fill" class="dock-fill" style="width: 0%;"></div>
+          </div>
+          <span id="latest-log-hint" class="dock-hint">粘贴链接或前往本地工坊即可开始创作</span>
+        </div>
+        <div class="dock-actions">
+          <button id="btn-reveal-last" class="btn btn-glass btn-sm" type="button" disabled>打开文件</button>
+          <button id="btn-cancel-task" class="btn btn-danger btn-sm" type="button" hidden>停止</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Hidden Background Log Modal -->
+  <div id="modal-logs" class="modal-backdrop" hidden>
+    <div class="modal modal-log">
+      <div class="modal-head">
+        <h3>后台运行日志</h3>
+        <div class="log-actions">
+          <button id="btn-open-platform" class="btn btn-ghost btn-xs" type="button">打开平台官网</button>
+          <button id="btn-copy-cmd" class="btn btn-ghost btn-xs" type="button">复制命令</button>
+          <button id="btn-copy-log" class="btn btn-ghost btn-xs" type="button">复制日志</button>
+          <button id="btn-clear-log" class="btn btn-ghost btn-xs" type="button">清空</button>
+          <button class="btn-icon" data-close="modal-logs" type="button">✕</button>
+        </div>
+      </div>
+      <div class="modal-body modal-log-body">
+        <pre id="log-console" class="log-console"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="modal-settings" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>偏好设置</h3>
+        <button class="btn-icon" data-close="modal-settings" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-group">
+          <label class="field-label">素材库保存路径</label>
+          <div class="input-row">
+            <input id="set-download-dir" type="text" readonly>
+            <button id="btn-pick-dir" class="btn btn-glass btn-sm" type="button">选择目录</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <label class="switch-row">
+            <div>
+              <strong>启用 macOS VideoToolbox 硬件加速</strong>
+              <p>转码与 4K 修复优先调用硬件编码，失败自动回退 CPU 编码</p>
+            </div>
+            <input id="set-hw-accel" type="checkbox">
+          </label>
+        </div>
+
+        <div class="setting-group">
+          <label class="field-label">Cookie 登录态来源</label>
+          <div id="cookie-source-seg" class="segmented">
+            <button type="button" data-val="不使用">不使用</button>
+            <button type="button" data-val="浏览器">浏览器</button>
+            <button type="button" data-val="Cookies.txt">Cookies.txt</button>
+          </div>
+        </div>
+
+        <div id="cookie-browser-row" class="setting-group">
+          <label class="field-label">浏览器选择</label>
+          <select id="set-browser">
+            <option value="自动">自动 (Chrome)</option>
+            <option value="Chrome">Chrome</option>
+            <option value="Safari">Safari</option>
+            <option value="Edge">Edge</option>
+            <option value="Firefox">Firefox</option>
+          </select>
+          <button id="btn-fda" class="btn btn-ghost btn-sm" style="margin-top:8px;" type="button">打开 macOS 完全磁盘访问权限设置</button>
+        </div>
+
+        <div id="cookie-txt-row" class="setting-group">
+          <label class="field-label">Cookies.txt 文件路径</label>
+          <div class="input-row">
+            <input id="set-cookies-txt" type="text" readonly placeholder="未选择 Cookies.txt">
+            <button id="btn-pick-cookies" class="btn btn-glass btn-sm" type="button">导入文件</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <label class="field-label">鉴权服务器地址（选填，留空使用本地测试模式）</label>
+          <input id="set-auth-api-url" type="text" placeholder="例如：https://api.yourdomain.com">
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="modal-settings" type="button">取消</button>
+        <button id="btn-save-settings" class="btn btn-aurora" type="button">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compress Modal -->
+  <div id="modal-compress" class="modal-backdrop" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3>设置目标压缩大小</h3>
+        <button class="btn-icon" data-close="modal-compress" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">输入每个视频的目标文件大小（MB），程序将自动计算两遍编码码率。</p>
+        <div class="input-row">
+          <input id="compress-mb-input" type="number" min="1" step="1" value="270">
+          <span class="unit">MB</span>
+        </div>
+        <div class="quick-pills">
+          <button type="button" class="pill-btn" data-mb="150">150 MB</button>
+          <button type="button" class="pill-btn" data-mb="200">200 MB</button>
+          <button type="button" class="pill-btn" data-mb="270">270 MB</button>
+          <button type="button" class="pill-btn" data-mb="500">500 MB</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="modal-compress" type="button">取消</button>
+        <button id="btn-confirm-compress" class="btn btn-aurora" type="button">选择视频并压缩</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enhance Modal -->
+  <div id="modal-enhance" class="modal-backdrop" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3>选择画质增强模式</h3>
+        <button class="btn-icon" data-close="modal-enhance" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="enhance-options">
+          <label class="radio-card">
+            <input type="radio" name="enhance-mode" value="快速增强">
+            <div>
+              <strong>快速增强</strong>
+              <p>轻量降噪与锐化，适合普通电视剧与日常素材</p>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="enhance-mode" value="4K增强" checked>
+            <div>
+              <strong>4K 超清增强（推荐）</strong>
+              <p>Lanczos 4K 放大 + 降噪锐化，适合影视 CUT 高清化</p>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="modal-enhance" type="button">取消</button>
+        <button id="btn-confirm-enhance" class="btn btn-aurora" type="button">选择视频并增强</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth / Account Modal -->
+  <div id="modal-auth" class="modal-backdrop" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 id="auth-modal-title">登录 LumaBox</h3>
+        <button class="btn-icon" data-close="modal-auth" type="button">✕</button>
+      </div>
+
+      <div id="auth-guest-view">
+        <div class="modal-body">
+          <div id="auth-mode-seg" class="segmented auth-seg">
+            <button type="button" class="active" data-auth-tab="sms">验证码登录</button>
+            <button type="button" data-auth-tab="password">密码登录</button>
+            <button type="button" data-auth-tab="register">注册账号</button>
+          </div>
+          <p id="auth-env-hint" class="modal-desc">未注册手机号验证后自动创建账号（本地测试模式）。</p>
+          <div id="auth-nickname-group" class="setting-group" style="display:none;">
+            <label class="field-label">昵称（选填）</label>
+            <input id="auth-nickname" type="text" placeholder="输入显示昵称">
+          </div>
+          <div class="setting-group">
+            <label class="field-label">手机号</label>
+            <div class="phone-input-wrap">
+              <span class="phone-prefix">+86</span>
+              <input id="auth-phone" type="tel" maxlength="11" inputmode="numeric" placeholder="请输入 11 位手机号">
+            </div>
+          </div>
+          <div id="auth-sms-group" class="setting-group">
+            <label class="field-label">短信验证码</label>
+            <div class="input-row">
+              <input id="auth-sms-code" type="text" maxlength="6" inputmode="numeric" placeholder="请输入 6 位验证码">
+              <button id="btn-send-sms" class="btn btn-glass btn-sm sms-btn" type="button">获取验证码</button>
+            </div>
+          </div>
+          <div id="auth-password-group" class="setting-group" style="display:none;">
+            <label class="field-label">密码</label>
+            <input id="auth-password" type="password" placeholder="至少 6 位密码">
+          </div>
+          <p id="auth-sms-hint" class="auth-info-hint" hidden></p>
+          <p id="auth-error" class="auth-error" hidden></p>
+        </div>
+        <div class="modal-foot auth-foot">
+          <button id="btn-demo-login" class="btn btn-glass btn-sm" type="button">一键测试账号</button>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-ghost" data-close="modal-auth" type="button">取消</button>
+            <button id="btn-auth-submit" class="btn btn-aurora" type="button">验证并登录</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="auth-user-view" hidden>
+        <div class="modal-body">
+          <div class="account-card">
+            <div class="account-card-top">
+              <div>
+                <strong id="acct-nickname">创作者</strong>
+                <p id="acct-phone" class="modal-desc"></p>
+              </div>
+              <span id="acct-plan-badge" class="plan-pill plan-free">免费版</span>
+            </div>
+            <div class="quota-box">
+              <div class="quota-row">
+                <span>今日可用额度</span>
+                <strong id="acct-quota-text">5 / 5 次</strong>
+              </div>
+              <div class="dock-track">
+                <div id="acct-quota-fill" class="dock-fill" style="width:100%;"></div>
+              </div>
+            </div>
+            <p id="acct-server-mode" class="modal-desc" style="margin-top:8px;">本地测试环境 · 每日免费 5 次</p>
+          </div>
+
+          <div class="redeem-box">
+            <label class="field-label" for="redeem-code-input">使用兑换码升级 / 续费 Pro 会员</label>
+            <div class="input-row">
+              <input id="redeem-code-input" type="text" placeholder="LUMA-XXXX-XXXX-XXXX-XXXX" autocomplete="off">
+              <button id="btn-redeem-code" class="btn btn-aurora btn-sm redeem-btn" type="button">立即兑换</button>
+            </div>
+            <p id="redeem-feedback" class="auth-info-hint" hidden></p>
+          </div>
+
+          <p id="acct-upgrade-msg" class="auth-notice" hidden></p>
+        </div>
+        <div class="modal-foot auth-foot">
+          <button id="btn-auth-logout" class="btn btn-ghost" type="button">退出登录</button>
+          <button id="btn-toggle-pro" class="btn btn-glass btn-sm" type="button">测试切换 Pro</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alert Modal -->
+  <div id="modal-alert" class="modal-backdrop" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 id="alert-title">提示</h3>
+        <button class="btn-icon" data-close="modal-alert" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <pre id="alert-message" class="alert-pre"></pre>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-aurora" data-close="modal-alert" type="button">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

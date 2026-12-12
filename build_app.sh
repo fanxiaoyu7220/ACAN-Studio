@@ -3,14 +3,14 @@ set -e
 
 cd "$(dirname "$0")"
 
-APP_NAME="ACAN Studio"
+APP_NAME="LumaBox"
 PYTHON_BIN="${ACAN_PYTHON_BIN:-.venv/bin/python}"
 REQUIREMENTS_FILE="${ACAN_REQUIREMENTS_FILE:-requirements.txt}"
 APP_BUNDLE="dist/$APP_NAME.app"
 APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 APPLICATIONS_APP="/Applications/$APP_NAME.app"
-BUNDLE_ID="com.acan.studio"
-ICON_PATH="icon.icns"
+BUNDLE_ID="com.lumabox.app"
+ICON_PATH="$PWD/icon.icns"
 MACOS_RUNTIME_HOOK="$PWD/packaging/runtime_hook_macos_version.py"
 PYINSTALLER_RUNNER="$PWD/packaging/run_pyinstaller.py"
 WHISPER_MODEL_DIR="$PWD/.pyinstaller-cache/models/faster-whisper-base"
@@ -63,9 +63,9 @@ else
   echo "提示：未找到 tesseract。应用仍会打包，但画面文字 OCR 时会用中文提示用户安装。"
 fi
 
-if "$PYTHON_BIN" -c "import faster_whisper" >/dev/null 2>&1; then
+if "$PYTHON_BIN" -c "import importlib.util; raise SystemExit(0 if importlib.util.find_spec('faster_whisper') else 1)" >/dev/null 2>&1; then
   echo "已找到语音识别：faster-whisper"
-elif "$PYTHON_BIN" -c "import whisper" >/dev/null 2>&1; then
+elif "$PYTHON_BIN" -c "import importlib.util; raise SystemExit(0 if importlib.util.find_spec('whisper') else 1)" >/dev/null 2>&1; then
   echo "已找到语音识别：Whisper"
 else
   echo "提示：未找到 Whisper / faster-whisper。应用仍会打包，但音频转文字时会用中文提示用户安装。"
@@ -81,7 +81,9 @@ PYINSTALLER_ARGS=(
   --clean
   --specpath "$PYINSTALLER_CONFIG_DIR"
   --collect-all customtkinter
+  --collect-all webview
   --collect-data certifi
+  --add-data="$PWD/acan_studio/desktop_ui:acan_studio/desktop_ui"
   --collect-all faster_whisper
   --collect-all ctranslate2
   --collect-all tokenizers

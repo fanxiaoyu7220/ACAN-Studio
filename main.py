@@ -19,18 +19,25 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, getproxies
 
 import customtkinter as ctk
-from PIL import Image, ImageTk
 
 from ui_v2 import build_ui_v2
 from acan_studio import __version__
 from acan_studio.core.browser_cookies import browser_cookie_access_status
 from acan_studio.core.network import create_https_context, create_https_opener
 from acan_studio.core.downloader import (
+    build_subtitle_attempts,
     build_yt_dlp_download_attempts,
     build_youtube_network_args,
     clean_url_parameters,
 )
 from acan_studio.core.errors import platform_stage_suggestion
+from acan_studio.core.ffmpeg_ops import (
+    build_compress_pass_commands,
+    build_edit_ready_mp4_command,
+    build_enhance_ffmpeg_command,
+    is_edit_ready_stream_info,
+    with_ffmpeg_progress_args,
+)
 from acan_studio.core.media import (
     build_mp3_to_wav_command,
     calculate_target_bitrates,
@@ -44,9 +51,15 @@ from acan_studio.core.media import (
     segments_to_srt,
     srt_to_plain_text,
 )
+from acan_studio.core.process_runner import (
+    parse_ytdlp_progress,
+    run_streaming_command,
+    terminate_process,
+)
+from acan_studio.core.settings_store import load_settings, save_settings
 
 
-APP_NAME = "ACAN Studio"
+APP_NAME = "LumaBox"
 SETTINGS_VERSION = 2
 CREATOR_DIR = Path.home() / "Movies" / "Creator"
 SETTINGS_PATH = Path.home() / "Library" / "Application Support" / "ACAN Studio" / "settings.json"
@@ -86,16 +99,8 @@ EMBEDDED_TOOL_DIR_NAME = "tools"
 EMBEDDED_TESSDATA_DIR_NAME = "tessdata"
 EMBEDDED_MODEL_DIR_NAME = "models"
 FASTER_WHISPER_MODEL_DIR_NAME = "faster-whisper-base"
-YTDLP_PERCENT_PATTERN = re.compile(r"\[download\]\s+(?P<percent>\d+(?:\.\d+)?)%")
-YTDLP_SPEED_PATTERN = re.compile(r"\bat\s+(?P<speed>\S+/s)")
-YTDLP_ETA_PATTERN = re.compile(r"\bETA\s+(?P<eta>\S+)")
 YTDLP_EXPECTED_DURATION_PATTERN = re.compile(r"ACAN_EXPECTED_DURATION=(?P<duration>\d+(?:\.\d+)?)")
 YTDLP_DOWNLOADED_FILE_PATTERN = re.compile(r"ACAN_DOWNLOADED_FILE=(?P<path>.+)")
-MGTV_SVIP_FILTERS = (
-    "mgtv_purview = 200",
-    "!mgtv_access_hint",
-    "mgtv_access_hint !*= SVIP",
-)
 DOUYIN_LOGIN_ERROR_KEYWORDS = (
     "login required",
     "authentication",
@@ -211,7 +216,13 @@ DOWNLOAD_ENGINE_REGISTRY = {
 }
 
 
+class _TaskCancelledError(Exception):
+    pass
+
+
 class ACANCreatorApp(ctk.CTk):
+    _module_probe_cache: dict[str, bool] = {}
+
     def __init__(self):
         super().__init__()
 
@@ -219,6 +230,9 @@ class ACANCreatorApp(ctk.CTk):
 
         self.log_queue = queue.Queue()
         self.worker_thread = None
+        self._cancel_event = threading.Event()
+        self._process_lock = threading.Lock()
+        self._active_process = None
         self.settings = self._load_settings()
         self.last_command_text = ""
         self.last_final_url = ""
@@ -226,15 +240,13 @@ class ACANCreatorApp(ctk.CTk):
         self.task_mode_var = ctk.StringVar(value="下载视频")
         self._visible_log_lines = 0
         self._max_visible_log_lines = 2500
-        self._background_resize_after_id = None
-        self._last_background_size = None
 
-        ctk.set_appearance_mode("system")
+        ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
         self.title(APP_NAME)
-        self.geometry("920x680")
-        self.minsize(820, 620)
+        self.geometry("1140x760")
+        self.minsize(900, 640)
 
         self._prepare_folders()
         self._build_ui()
@@ -247,155 +259,35 @@ class ACANCreatorApp(ctk.CTk):
     def _build_ui(self):
         build_ui_v2(self, APP_NAME, VIDEO_TASK_OPTIONS)
 
-    def _large_button(self, parent, title, detail, command):
-        button = ctk.CTkButton(
-            parent,
-            text=f"{title}\n{detail}",
-            height=116,
-            corner_radius=18,
-            fg_color=("#F7F7FA", "#252833"),
-            hover_color=("#ECEEF5", "#303443"),
-            border_width=1,
-            border_color=("#D9DCE6", "#4B5264"),
-            text_color=("#12131A", "#F7F8FA"),
-            font=ctk.CTkFont(size=17, weight="bold"),
-            command=command,
-        )
-        return button
+    def _set_active_process(self, process):
+        with self._process_lock:
+            self._active_process = process
 
-    def _task_button(self, title, mode):
-        return self._small_button(
-            self.quick_task_frame,
-            title,
-            lambda selected_mode=mode: self._run_task_mode(selected_mode),
-            height=44,
-        )
+    def _is_cancelled(self):
+        return self._cancel_event.is_set()
 
-    def _run_task_mode(self, mode):
-        self.task_mode_var.set(mode)
-        self.download_video()
+    def _hardware_accel_enabled(self):
+        return sys.platform == "darwin" and bool(self.settings.get("use_hardware_accel", True))
 
-    def _small_button(self, parent, title, command, height=34):
-        return ctk.CTkButton(
-            parent,
-            text=title,
-            height=height,
-            corner_radius=14,
-            fg_color=("#F7F7FA", "#252833"),
-            hover_color=("#ECEEF5", "#303443"),
-            border_width=1,
-            border_color=("#D9DCE6", "#4B5264"),
-            text_color=("#12131A", "#F7F8FA"),
-            command=command,
-        )
+    def _emit_log(self, message):
+        if threading.current_thread() is threading.main_thread() and hasattr(self, "log_text"):
+            self._write_log(message)
+        else:
+            self.log_queue.put(("log", message))
 
-    @staticmethod
-    def _card_frame(parent, corner_radius=18):
-        return ctk.CTkFrame(
-            parent,
-            corner_radius=corner_radius,
-            fg_color=("#F4F5F8", "#171A22"),
-            border_width=1,
-            border_color=("#D4D8E3", "#3A4152"),
-        )
-
-    @staticmethod
-    def _subtle_panel(parent):
-        return ctk.CTkFrame(
-            parent,
-            corner_radius=14,
-            fg_color=("#FAFAFC", "#20242E"),
-            border_width=1,
-            border_color=("#D9DCE6", "#444B5D"),
-        )
-
-    def _on_background_configure(self, _event=None):
-        if self._background_resize_after_id:
-            self.after_cancel(self._background_resize_after_id)
-        self._background_resize_after_id = self.after(180, self._resize_background_image)
-
-    def _load_background_image(self):
-        self.background_pil_image = None
-        self.background_photo_image = None
-        self._last_background_size = None
-        path_text = getattr(self, "background_image_path", "") or self.settings.get("background_image_path", "") or ""
-        self.background_image_path = path_text.strip()
-        if not self.background_image_path:
-            self._clear_background_label_image()
+    def cancel_current_task(self):
+        if not (self.worker_thread and self.worker_thread.is_alive()):
             return
-
-        image_path = Path(self.background_image_path).expanduser()
-        if not image_path.is_file():
-            self.background_image_path = ""
-            self.settings["background_image_path"] = ""
-            self._save_settings()
-            self._clear_background_label_image()
-            if hasattr(self, "log_text"):
-                self._write_log("背景图片文件不存在，已恢复默认背景。")
+        if self._cancel_event.is_set():
             return
-
-        try:
-            self.background_pil_image = Image.open(image_path).convert("RGB")
-        except Exception as exc:
-            self.background_pil_image = None
-            self._clear_background_label_image()
-            if hasattr(self, "log_text"):
-                self._write_log(f"背景图片加载失败，已恢复默认背景：{exc}")
-
-    def set_background_image(self, path):
-        self.background_image_path = str(path or "").strip()
-        self.settings["background_image_path"] = self.background_image_path
-        self._save_settings()
-        self._load_background_image()
-        self._resize_background_image()
-
-    def _clear_background_label_image(self):
-        self._last_background_size = None
-        if hasattr(self, "background_label"):
-            self.background_label.configure(image="", bg="#090B10")
-            self.background_label.image = None
-
-    def _resize_background_image(self):
-        self._background_resize_after_id = None
-        if not hasattr(self, "background_label"):
-            return
-
-        if not getattr(self, "background_pil_image", None):
-            self._clear_background_label_image()
-            return
-
-        width = self.winfo_width()
-        height = self.winfo_height()
-        if width < 10 or height < 10:
-            self.after(100, self._resize_background_image)
-            return
-
-        width = max(1, int(width))
-        height = max(1, int(height))
-        if self._last_background_size == (width, height) and self.background_photo_image:
-            return
-        self._last_background_size = (width, height)
-
-        try:
-            image_width, image_height = self.background_pil_image.size
-            scale = max(width / image_width, height / image_height)
-            resized_width = max(1, int(image_width * scale))
-            resized_height = max(1, int(image_height * scale))
-            resized = self.background_pil_image.resize((resized_width, resized_height), Image.LANCZOS)
-            left = max(0, (resized_width - width) // 2)
-            top = max(0, (resized_height - height) // 2)
-            background_image = resized.crop((left, top, left + width, top + height))
-
-            self.background_photo_image = ImageTk.PhotoImage(background_image)
-            self.background_label.configure(image=self.background_photo_image, bg="#090B10")
-            self.background_label.image = self.background_photo_image
-        except Exception as exc:
-            self._clear_background_label_image()
-            if hasattr(self, "log_text"):
-                self._write_log(f"背景图片渲染失败，已恢复默认背景：{exc}")
-
-    def _background_image_path(self):
-        return (getattr(self, "background_image_path", "") or self.settings.get("background_image_path") or "").strip()
+        self._cancel_event.set()
+        if hasattr(self, "cancel_button"):
+            self.cancel_button.configure(state="disabled", fg_color="#1C2029", border_color="#2D3342", text_color="#6B7488")
+        self.status_label.configure(text="正在停止任务...", fg_color="#3D2B14", text_color="#F0A854")
+        self._write_log("正在停止当前任务，请稍候...")
+        with self._process_lock:
+            process = self._active_process
+        terminate_process(process)
 
     def _on_scroll_canvas_configure(self, event):
         if hasattr(self, "content_window"):
@@ -466,62 +358,16 @@ class ACANCreatorApp(ctk.CTk):
             event_widget = getattr(event_widget, "master", None)
         return False
 
-    def choose_background_image(self):
-        selected = filedialog.askopenfilename(
-            title="选择背景图片",
-            filetypes=[
-                ("图片文件", "*.png *.jpg *.jpeg *.webp"),
-                ("PNG", "*.png"),
-                ("JPG", "*.jpg *.jpeg"),
-                ("WebP", "*.webp"),
-                ("所有文件", "*.*"),
-            ],
-        )
-        if not selected:
-            return
-        self.set_background_image(selected)
-        self._write_log(f"背景图片已设置：{selected}")
-
-    def clear_background_image(self):
-        self.background_image_path = ""
-        self.settings["background_image_path"] = ""
-        self._save_settings()
-        self.background_pil_image = None
-        self.background_photo_image = None
-        self._clear_background_label_image()
-        self._write_log("已清除背景图片")
-
     def _load_settings(self):
-        defaults = {
-            "settings_version": SETTINGS_VERSION,
-            "download_dir": str(CREATOR_DIR),
-            "browser": "自动",
-            "use_browser_cookie": False,
-            "cookie_source": "不使用",
-            "cookies_txt": "",
-            "background_image_path": "",
-            "install_wizard_dismissed": False,
-        }
-        try:
-            if SETTINGS_PATH.exists():
-                with SETTINGS_PATH.open("r", encoding="utf-8") as file:
-                    saved = json.load(file)
-                defaults.update({key: value for key, value in saved.items() if key in defaults})
-                try:
-                    saved_version = int(saved.get("settings_version", 1))
-                except (TypeError, ValueError):
-                    saved_version = 1
-                if saved_version < SETTINGS_VERSION:
-                    defaults["use_browser_cookie"] = False
-                    defaults["cookie_source"] = "不使用"
-        except Exception:
-            pass
-        return defaults
+        return load_settings(
+            SETTINGS_PATH,
+            CREATOR_DIR,
+            settings_version=SETTINGS_VERSION,
+            is_macos=(sys.platform == "darwin"),
+        )
 
     def _save_settings(self):
-        SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with SETTINGS_PATH.open("w", encoding="utf-8") as file:
-            json.dump(self.settings, file, ensure_ascii=False, indent=2)
+        save_settings(SETTINGS_PATH, self.settings)
 
     def _download_root(self):
         return Path(self.settings.get("download_dir") or str(CREATOR_DIR)).expanduser()
@@ -589,37 +435,20 @@ class ACANCreatorApp(ctk.CTk):
 
         ctk.CTkButton(dir_frame, text="选择", width=74, command=choose_dir).grid(row=0, column=2, padx=(0, 16), pady=14)
 
-        background_frame = ctk.CTkFrame(dialog, corner_radius=14)
-        background_frame.grid(row=2, column=0, sticky="ew", padx=28, pady=(0, 14))
-        background_frame.grid_columnconfigure(1, weight=1)
+        accel_frame = ctk.CTkFrame(dialog, corner_radius=14)
+        accel_frame.grid(row=2, column=0, sticky="ew", padx=28, pady=(0, 14))
+        accel_frame.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(background_frame, text="背景图片", font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=0, sticky="w", padx=16, pady=14)
-        background_value = ctk.CTkLabel(
-            background_frame,
-            text=self._background_image_path() or "未选择背景图片",
-            text_color=("gray35", "gray70"),
-            anchor="w",
+        hw_accel_var = ctk.BooleanVar(value=bool(self.settings.get("use_hardware_accel", sys.platform == "darwin")))
+        ctk.CTkLabel(accel_frame, text="视频编码加速", font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=0, sticky="w", padx=16, pady=(12, 4))
+        hw_switch = ctk.CTkSwitch(
+            accel_frame,
+            text="启用 macOS VideoToolbox 硬件加速（失败时自动回退 CPU 编码）",
+            variable=hw_accel_var,
         )
-        background_value.grid(row=0, column=1, sticky="ew", padx=(8, 12), pady=14)
-
-        def choose_background():
-            self.choose_background_image()
-            background_value.configure(text=self._background_image_path() or "未选择背景图片")
-
-        def clear_background():
-            self.clear_background_image()
-            background_value.configure(text="未选择背景图片")
-
-        ctk.CTkButton(background_frame, text="选择背景图片", width=110, command=choose_background).grid(row=0, column=2, padx=(0, 8), pady=14)
-        ctk.CTkButton(
-            background_frame,
-            text="清除",
-            width=64,
-            fg_color=("gray82", "gray28"),
-            hover_color=("gray74", "gray34"),
-            text_color=("gray12", "gray92"),
-            command=clear_background,
-        ).grid(row=0, column=3, padx=(0, 16), pady=14)
+        hw_switch.grid(row=1, column=0, sticky="w", padx=16, pady=(0, 12))
+        if sys.platform != "darwin":
+            hw_switch.configure(state="disabled")
 
         cookie_frame = ctk.CTkFrame(dialog, corner_radius=14)
         cookie_frame.grid(row=3, column=0, sticky="ew", padx=28, pady=(0, 14))
@@ -666,6 +495,7 @@ class ACANCreatorApp(ctk.CTk):
             self.settings["browser"] = browser_var.get()
             self.settings["cookie_source"] = cookie_source_var.get()
             self.settings["use_browser_cookie"] = cookie_source_var.get() == "浏览器"
+            self.settings["use_hardware_accel"] = bool(hw_accel_var.get())
             self._save_settings()
             self._write_log("设置已保存")
             self._check_required_tools_on_startup(show_popup=False)
@@ -685,6 +515,10 @@ class ACANCreatorApp(ctk.CTk):
         ctk.CTkLabel(dialog, text="未来扩展：AI字幕 / AI提取金句 / AI采访整理 / AI脚本生成 / AI封面生成", text_color=("gray42", "gray62")).grid(row=6, column=0, sticky="ew", padx=28, pady=(2, 18))
 
     def download_video(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            self._show_error("当前已有任务正在执行，请稍等完成后再操作。")
+            return
+
         user_text = self.url_entry.get("1.0", "end").strip()
         url = self._extract_first_url(user_text)
         if not url:
@@ -692,91 +526,233 @@ class ACANCreatorApp(ctk.CTk):
             return
 
         mode = self.task_mode_var.get() or "下载视频"
-        platform = self._detect_platform(url)
-        original_url = url
-        resolved_url = self._resolve_redirect_url(url, platform) if self._should_resolve_redirect(url, platform) else url
-        original_platform = platform
-        platform = self._detect_platform(resolved_url)
-        download_url = resolved_url
-        if original_platform["name"] == "芒果TV":
-            # MangoTV may redirect a non-browser request to the same landing page
-            # for unrelated videos. The playback URL pasted by the user is safer.
-            platform = original_platform
-            if resolved_url != original_url:
-                self._write_log("检测到芒果TV链接跳转，已忽略跳转结果，继续使用原始播放页链接下载。")
-            resolved_url = original_url
-            download_url = original_url
-        if original_platform["name"] == "微博" and self._is_weibo_visitor_url(resolved_url):
-            platform = original_platform
-            resolved_url = original_url
-            download_url = original_url
-            self._write_log("检测到微博跳转 visitor，已忽略 visitor，继续使用原始微博链接下载。")
-
-        content_type = self._classify_content_type(download_url, platform)
-        if hasattr(self, "content_type_label"):
-            self.content_type_label.configure(text=f"内容类型：{CONTENT_TYPE_MESSAGES.get(content_type, '未知')}")
-        self.last_final_url = download_url
-        self.last_platform_name = platform["name"]
-        self._write_parse_block(user_text, original_url, download_url, platform["name"], content_type)
-        if resolved_url != original_url:
-            self._write_log(f"实际跳转后的链接：{resolved_url}")
-        self._write_log(f"内容类型：{CONTENT_TYPE_MESSAGES.get(content_type, '未知')}")
-
-        if platform["name"] == "抖音" and self._is_douyin_jingxuan_url(download_url):
-            self._write_log(f"检测到抖音精选页链接，已停止下载：{original_url}")
-            self._show_error(DOUYIN_JINGXUAN_ERROR_MESSAGE)
-            return
-
-        platform_root = self._destination_for_platform(platform)
-        destination_dir = self._video_dir_for_platform(platform)
-        fixed_dir = self._asset_dir_for_platform(platform, FIXED_DIR_NAME)
-        subtitle_dir = self._asset_dir_for_platform(platform, SUBTITLE_DIR_NAME)
-        ocr_dir = self._asset_dir_for_platform(platform, OCR_DIR_NAME)
-        transcript_dir = self._asset_dir_for_platform(platform, TRANSCRIPT_DIR_NAME)
-        note_dir = self._asset_dir_for_platform(platform, NOTE_DIR_NAME)
-        for folder in (platform_root, destination_dir, fixed_dir, subtitle_dir, ocr_dir, transcript_dir, note_dir):
-            folder.mkdir(parents=True, exist_ok=True)
-
-        if content_type == "note" or mode == "图文提取模式":
-            note_path = self._save_note_content(platform, original_url, resolved_url, user_text, note_dir)
-            self._write_log(f"图文/笔记内容已保存：{note_path}")
-            self._show_info("这是图文/笔记内容，已保存到图文提取目录。")
-            self._open_finder(note_path)
-            return
-
-        if content_type in ("live", "collection", "profile"):
-            message = f"当前内容类型是{CONTENT_TYPE_MESSAGES[content_type]}，不是普通视频，请使用对应整理模式。"
-            self._write_log(f"中文建议：{message}")
-            self._show_error(message)
-            return
-
-        command_attempts = self._build_download_attempts(platform, download_url, destination_dir)
-        subtitle_attempts = self._build_subtitle_attempts(platform, download_url, subtitle_dir)
-
-        if mode == "提取字幕":
-            self._prepare_copy_command(subtitle_attempts[-1][1])
-        elif platform["name"] == "微博":
-            self._prepare_copy_command(command_attempts[0][1])
-        else:
-            self._prepare_copy_command(command_attempts[-1][1])
-        self._run_video_workflow(
-            mode=mode,
-            platform=platform,
-            url=download_url,
-            command_attempts=command_attempts,
-            subtitle_attempts=subtitle_attempts,
-            destination_dir=destination_dir,
-            fixed_dir=fixed_dir,
-            subtitle_dir=subtitle_dir,
-            ocr_dir=ocr_dir,
-            transcript_dir=transcript_dir,
-            source_url=download_url,
+        self._cancel_event.clear()
+        self._set_working(True, "正在解析链接...")
+        self._set_progress(0, "任务进度：正在解析链接")
+        self.worker_thread = threading.Thread(
+            target=self._prepare_and_run_video_workflow,
+            args=(user_text, url, mode),
+            daemon=True,
         )
+        self.worker_thread.start()
+
+    def _prepare_and_run_video_workflow(self, user_text, url, mode):
+        try:
+            platform = self._detect_platform(url)
+            original_url = url
+            resolved_url = (
+                self._resolve_redirect_url(url, platform)
+                if self._should_resolve_redirect(url, platform)
+                else url
+            )
+            if self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
+                return
+
+            original_platform = platform
+            platform = self._detect_platform(resolved_url)
+            download_url = resolved_url
+            if original_platform["name"] == "芒果TV":
+                platform = original_platform
+                if resolved_url != original_url:
+                    self.log_queue.put(("log", "检测到芒果TV链接跳转，已忽略跳转结果，继续使用原始播放页链接下载。"))
+                resolved_url = original_url
+                download_url = original_url
+            if original_platform["name"] == "微博" and self._is_weibo_visitor_url(resolved_url):
+                platform = original_platform
+                resolved_url = original_url
+                download_url = original_url
+                self.log_queue.put(("log", "检测到微博跳转 visitor，已忽略 visitor，继续使用原始微博链接下载。"))
+
+            content_type = self._classify_content_type(download_url, platform)
+            self.log_queue.put(
+                (
+                    "ui",
+                    lambda ct=content_type, dl=download_url, pname=platform["name"]: self._update_resolved_link_ui(
+                        ct, dl, pname
+                    ),
+                )
+            )
+            self.log_queue.put(
+                (
+                    "ui",
+                    lambda ut=user_text, ou=original_url, dl=download_url, pname=platform["name"], ct=content_type: self._write_parse_block(
+                        ut, ou, dl, pname, ct
+                    ),
+                )
+            )
+            if resolved_url != original_url:
+                self.log_queue.put(("log", f"实际跳转后的链接：{resolved_url}"))
+            self.log_queue.put(("log", f"内容类型：{CONTENT_TYPE_MESSAGES.get(content_type, '未知')}"))
+
+            if platform["name"] == "抖音" and self._is_douyin_jingxuan_url(download_url):
+                self.log_queue.put(("log", f"检测到抖音精选页链接，已停止下载：{original_url}"))
+                self.log_queue.put(("error", DOUYIN_JINGXUAN_ERROR_MESSAGE))
+                return
+
+            if platform["name"] == "芒果TV":
+                cookie_error = self._mgtv_cookie_preflight_error()
+                if cookie_error:
+                    self.log_queue.put(("log", f"芒果TV登录态检查未通过：{cookie_error}"))
+                    self.log_queue.put(("error", cookie_error))
+                    return
+
+            platform_root = self._destination_for_platform(platform)
+            destination_dir = self._video_dir_for_platform(platform)
+            fixed_dir = self._asset_dir_for_platform(platform, FIXED_DIR_NAME)
+            subtitle_dir = self._asset_dir_for_platform(platform, SUBTITLE_DIR_NAME)
+            ocr_dir = self._asset_dir_for_platform(platform, OCR_DIR_NAME)
+            transcript_dir = self._asset_dir_for_platform(platform, TRANSCRIPT_DIR_NAME)
+            note_dir = self._asset_dir_for_platform(platform, NOTE_DIR_NAME)
+            for folder in (platform_root, destination_dir, fixed_dir, subtitle_dir, ocr_dir, transcript_dir, note_dir):
+                folder.mkdir(parents=True, exist_ok=True)
+
+            if content_type == "note" or mode == "图文提取模式":
+                note_path = self._save_note_content(platform, original_url, resolved_url, user_text, note_dir)
+                self.log_queue.put(("log", f"图文/笔记内容已保存：{note_path}"))
+                self.log_queue.put(("open", str(note_path)))
+                self.log_queue.put(("info", "这是图文/笔记内容，已保存到图文提取目录。"))
+                self.log_queue.put(("done", "完成"))
+                return
+
+            if content_type in ("live", "collection", "profile"):
+                message = f"当前内容类型是{CONTENT_TYPE_MESSAGES[content_type]}，不是普通视频，请使用对应整理模式。"
+                self.log_queue.put(("log", f"中文建议：{message}"))
+                self.log_queue.put(("error", message))
+                return
+
+            command_attempts = self._build_download_attempts(platform, download_url, destination_dir)
+            subtitle_attempts = self._build_subtitle_attempts(platform, download_url, subtitle_dir)
+            copy_target = (
+                subtitle_attempts[-1][1]
+                if mode == "提取字幕"
+                else (command_attempts[0][1] if platform["name"] == "微博" else command_attempts[-1][1])
+            )
+            self.log_queue.put(("ui", lambda cmd=copy_target: self._prepare_copy_command(cmd)))
+
+            required_tools = ["yt-dlp"]
+            if platform["name"] == "YouTube":
+                required_tools.append("deno")
+            if self._mode_needs_download(mode):
+                required_tools.append("ffprobe")
+            should_fix = self._mode_needs_fix(mode) or (platform["name"] == "YouTube" and mode == "下载视频")
+            if should_fix or self._mode_needs_ocr(mode) or self._mode_needs_subtitles(mode) or self._mode_needs_transcript(mode):
+                required_tools.append("ffmpeg")
+            if should_fix and "ffprobe" not in required_tools:
+                required_tools.append("ffprobe")
+
+            ocr_engine = self._detect_ocr_engine() if self._mode_needs_ocr(mode) else None
+            transcript_engine = self._detect_transcript_engine() if self._mode_needs_transcript(mode) else None
+
+            tool_paths = {}
+            missing = []
+            for tool in required_tools:
+                tool_path = self._find_tool(tool)
+                if tool_path:
+                    tool_paths[tool] = tool_path
+                elif tool == "ffprobe" and not self._mode_needs_download(mode):
+                    continue
+                else:
+                    missing.append(tool)
+
+            if missing:
+                message = "执行前检查发现缺少依赖：\n" + "\n".join(f"• {item}" for item in missing)
+                if "tesseract" in missing:
+                    message += "\n\nOCR 需要先安装 Tesseract OCR。"
+                if "deno" in missing:
+                    message += "\n\nYouTube 新版播放器需要 Deno JavaScript 运行时。请安装最新版 ACAN Studio，或在源码运行环境中安装 Deno。"
+                self.log_queue.put(("error", message))
+                return
+
+            if self._mode_needs_ocr(mode) and not ocr_engine:
+                self.log_queue.put(("ui", self._log_ocr_engine_status))
+                self.log_queue.put(
+                    (
+                        "ui",
+                        lambda: self._handle_missing_ocr_on_workflow(),
+                    )
+                )
+                return
+
+            if self._mode_needs_transcript(mode) and not transcript_engine:
+                message = "语音识别未安装，请先安装 Whisper/faster-whisper。"
+                self.log_queue.put(("log", f"中文解决建议：{message}"))
+                self.log_queue.put(("error", message))
+                return
+
+            resolved_attempts = self._resolve_attempts(command_attempts, tool_paths)
+            subtitle_attempts = self._resolve_attempts(subtitle_attempts, tool_paths)
+            started_at = datetime.now().timestamp()
+
+            self.log_queue.put(("ui", lambda m=mode: self._set_working(True, f"正在执行：{m}")))
+            self.log_queue.put(("log", f"执行方式：{mode}"))
+            self.log_queue.put(("log", f"当前平台：{platform['name']}"))
+            self.log_queue.put(("log", f"实际跳转后的链接：{download_url}"))
+            self.log_queue.put(("log", f"保存位置：{destination_dir}"))
+
+            self._video_workflow_worker(
+                mode,
+                platform["name"],
+                resolved_attempts,
+                subtitle_attempts,
+                destination_dir,
+                fixed_dir,
+                subtitle_dir,
+                ocr_dir,
+                transcript_dir,
+                started_at,
+                download_url,
+                tool_paths,
+                should_fix,
+                ocr_engine,
+                transcript_engine,
+            )
+        except Exception as exc:
+            self.log_queue.put(("error", f"发生错误：{exc}"))
+
+    def _update_resolved_link_ui(self, content_type, download_url, platform_name):
+        if hasattr(self, "content_type_label"):
+            self.content_type_label.configure(text=f"类型：{CONTENT_TYPE_MESSAGES.get(content_type, '未知')}")
+        self.last_final_url = download_url
+        self.last_platform_name = platform_name
+
+    def _handle_missing_ocr_on_workflow(self):
+        self._set_working(False, "等待安装 OCR")
+        self._show_install_ocr_dialog(self.download_video)
 
     def _build_download_attempts(self, platform, url, destination_dir):
         engine = self._select_download_engine(platform, self._classify_content_type(url, platform))
-        self._write_log(f"下载引擎：{engine['name']}")
+        self._emit_log(f"下载引擎：{engine['name']}")
         return self._build_yt_dlp_download_attempts(platform, url, destination_dir, engine)
+
+    def _mgtv_cookie_preflight_error(self):
+        """Return a user-facing error when the selected MangoTV login source is unusable."""
+
+        cookie_source = self.settings.get("cookie_source", "不使用")
+        if cookie_source == "Cookies.txt":
+            cookies_txt = self.settings.get("cookies_txt", "").strip()
+            if not cookies_txt or not Path(cookies_txt).expanduser().is_file():
+                return "芒果TV登录态来源设为 Cookies.txt，但文件不存在或无法读取。请在设置中重新导入后再试。"
+            return None
+
+        if cookie_source != "浏览器" or not self.settings.get("use_browser_cookie", False):
+            return None
+
+        browser_label = self.settings.get("browser", "自动")
+        display_name = "Chrome" if browser_label == "自动" else browser_label
+        if not self._browser_available(browser_label):
+            return f"已选择使用 {display_name} 登录态，但没有检测到该浏览器。请在设置中更换浏览器或导入 Cookies.txt。"
+
+        cookie_status, _ = self._browser_cookie_access_status(browser_label)
+        if cookie_status == "readable":
+            return None
+        if cookie_status == "permission_denied":
+            return (
+                f"macOS 已阻止 ACAN Studio 读取 {display_name} 登录态，因此芒果TV只能返回5分钟试看流。\n\n"
+                "请打开 ACAN Studio 设置，点击“打开完全磁盘访问权限设置”，允许 ACAN Studio 后完全退出并重新打开；"
+                "也可以改为导入 Cookies.txt。程序已停止本次任务，不会再把试看片段当作完整视频下载。"
+            )
+        return f"没有找到 {display_name} Cookie 数据库。请先在该浏览器登录芒果TV并确认网页可以完整播放，再重新尝试。"
 
     def _select_download_engine(self, platform, content_type):
         engines = DOWNLOAD_ENGINE_REGISTRY.get(platform["name"]) or DOWNLOAD_ENGINE_REGISTRY["Other"]
@@ -827,33 +803,13 @@ class ACANCreatorApp(ctk.CTk):
         return clean_url_parameters(url)
 
     def _build_subtitle_attempts(self, platform, url, subtitle_dir):
-        subtitle_template = str(subtitle_dir / "%(uploader|未知作者).100B" / "%(upload_date|未知日期)s_%(title).200B.%(ext)s")
-        javascript_args = self._youtube_javascript_args(platform)
-        base_command = [
-            "yt-dlp",
-            *javascript_args,
-            "--skip-download",
-            "--write-subs",
-            "--write-auto-subs",
-            "--sub-langs",
-            "zh-Hans,zh-CN,zh,en",
-            "--convert-subs",
-            "srt",
-            "-o",
-            subtitle_template,
+        return build_subtitle_attempts(
+            platform,
             url,
-        ]
-
-        if platform["name"] == "抖音":
-            return [
-                ("字幕提取：使用 Chrome Cookie", ["yt-dlp", "--cookies-from-browser", "chrome", *base_command[1:]]),
-                ("字幕提取：不使用 Cookie", base_command),
-            ]
-
-        cookie_args = self._cookie_args()
-        return [
-            ("提取字幕", ["yt-dlp", *cookie_args, *base_command[1:]] if cookie_args else base_command),
-        ]
+            subtitle_dir,
+            cookie_args=self._cookie_args(),
+            deno_path=self._find_tool("deno"),
+        )
 
     @staticmethod
     def _should_resolve_redirect(url, platform):
@@ -892,84 +848,6 @@ class ACANCreatorApp(ctk.CTk):
     @staticmethod
     def _mode_needs_transcript(mode):
         return mode in ("音频转文字", "下载 + 修复 + 字幕 + OCR + 音频转文字")
-
-    def _run_video_workflow(self, mode, platform, url, command_attempts, subtitle_attempts, destination_dir, fixed_dir, subtitle_dir, ocr_dir, transcript_dir, source_url):
-        if self.worker_thread and self.worker_thread.is_alive():
-            self._show_error("当前已有任务正在执行，请稍等完成后再操作。")
-            return
-
-        required_tools = ["yt-dlp"]
-        if platform["name"] == "YouTube":
-            required_tools.append("deno")
-        if self._mode_needs_download(mode):
-            required_tools.append("ffprobe")
-        should_fix = self._mode_needs_fix(mode) or (platform["name"] == "YouTube" and mode == "下载视频")
-        if should_fix or self._mode_needs_ocr(mode) or self._mode_needs_subtitles(mode) or self._mode_needs_transcript(mode):
-            required_tools.append("ffmpeg")
-        ocr_engine = self._detect_ocr_engine() if self._mode_needs_ocr(mode) else None
-        transcript_engine = self._detect_transcript_engine() if self._mode_needs_transcript(mode) else None
-
-        tool_paths = {}
-        missing = []
-        for tool in required_tools:
-            tool_path = self._find_tool(tool)
-            if tool_path:
-                tool_paths[tool] = tool_path
-            else:
-                missing.append(tool)
-
-        if missing:
-            message = "执行前检查发现缺少依赖：\n" + "\n".join(f"• {item}" for item in missing)
-            if "tesseract" in missing:
-                message += "\n\nOCR 需要先安装 Tesseract OCR。"
-            if "deno" in missing:
-                message += "\n\nYouTube 新版播放器需要 Deno JavaScript 运行时。请安装最新版 ACAN Studio，或在源码运行环境中安装 Deno。"
-            self._write_log(message)
-            self._show_error(message)
-            return
-
-        if self._mode_needs_ocr(mode) and not ocr_engine:
-            self._log_ocr_engine_status()
-            self._show_install_ocr_dialog(
-                lambda: self._run_video_workflow(
-                    mode,
-                    platform,
-                    url,
-                    command_attempts,
-                    subtitle_attempts,
-                    destination_dir,
-                    fixed_dir,
-                    subtitle_dir,
-                    ocr_dir,
-                    transcript_dir,
-                    source_url,
-                )
-            )
-            return
-
-        if self._mode_needs_transcript(mode) and not transcript_engine:
-            message = "语音识别未安装，请先安装 Whisper/faster-whisper。"
-            self._write_log(f"中文解决建议：{message}")
-            self._show_error(message)
-            return
-
-        resolved_attempts = self._resolve_attempts(command_attempts, tool_paths)
-        subtitle_attempts = self._resolve_attempts(subtitle_attempts, tool_paths)
-
-        self._set_working(True, f"正在执行：{mode}")
-        self._set_progress(0, "下载进度：准备开始")
-        self._write_log(f"执行方式：{mode}")
-        self._write_log(f"当前平台：{platform['name']}")
-        self._write_log(f"实际跳转后的链接：{source_url}")
-        self._write_log(f"保存位置：{destination_dir}")
-        started_at = datetime.now().timestamp()
-
-        self.worker_thread = threading.Thread(
-            target=self._video_workflow_worker,
-            args=(mode, platform["name"], resolved_attempts, subtitle_attempts, destination_dir, fixed_dir, subtitle_dir, ocr_dir, transcript_dir, started_at, source_url, tool_paths, should_fix, ocr_engine, transcript_engine),
-            daemon=True,
-        )
-        self.worker_thread.start()
 
     def _video_workflow_worker(self, mode, platform_name, command_attempts, subtitle_attempts, destination_dir, fixed_dir, subtitle_dir, ocr_dir, transcript_dir, started_at, source_url, tool_paths, should_fix, ocr_engine, transcript_engine):
         try:
@@ -1029,15 +907,31 @@ class ACANCreatorApp(ctk.CTk):
 
                 self.log_queue.put(("log", f"下载完成文件：{downloaded_path}"))
 
+            if self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
+                return
+
             if should_fix:
                 self.log_queue.put(("log", "当前执行步骤：转码生成剪映兼容版"))
-                self.log_queue.put(("log", "开始修复视频编码：H.264 + AAC MP4"))
+                self.log_queue.put(("progress", {"percent": 0, "speed": "", "eta": "", "label": "转码进度"}))
                 try:
-                    fixed_path = self._transcode_to_edit_ready_mp4(downloaded_path, fixed_dir, tool_paths["ffmpeg"])
+                    fixed_path = self._transcode_to_edit_ready_mp4(
+                        downloaded_path,
+                        fixed_dir,
+                        tool_paths["ffmpeg"],
+                        tool_paths.get("ffprobe"),
+                    )
+                except _TaskCancelledError:
+                    self.log_queue.put(("cancelled", ""))
+                    return
                 except Exception as exc:
                     self.log_queue.put(("error", self._format_stage_error(platform_name, mode, "转码", str(exc), str(exc))))
                     return
                 self.log_queue.put(("log", f"已生成剪映兼容版本：{fixed_path}"))
+
+            if self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
+                return
 
             if self._mode_needs_subtitles(mode):
                 self.log_queue.put(("log", "当前执行步骤：提取字幕"))
@@ -1052,8 +946,14 @@ class ACANCreatorApp(ctk.CTk):
                         no_subtitle_message = "该视频没有字幕，可使用【音频转文字】识别语音内容。"
                         self.log_queue.put(("log", no_subtitle_message))
                         self.log_queue.put(("info", no_subtitle_message))
+                elif self._is_cancelled():
+                    return
                 elif mode == "提取字幕":
                     return
+
+            if self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
+                return
 
             if self._mode_needs_ocr(mode):
                 self.log_queue.put(("log", "当前执行步骤：提取画面文字"))
@@ -1061,16 +961,32 @@ class ACANCreatorApp(ctk.CTk):
                 self.log_queue.put(("log", "开始画面文字 OCR：每隔 2 秒抽取一帧"))
                 try:
                     ocr_path = self._extract_ocr_text(downloaded_path, ocr_dir, tool_paths["ffmpeg"], ocr_engine)
+                except _TaskCancelledError:
+                    self.log_queue.put(("cancelled", ""))
+                    return
                 except Exception as exc:
                     self.log_queue.put(("error", self._format_stage_error(platform_name, mode, "OCR", str(exc), str(exc))))
                     return
                 self.log_queue.put(("log", f"OCR 文本已生成：{ocr_path}"))
 
+            if self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
+                return
+
             if self._mode_needs_transcript(mode):
                 self.log_queue.put(("log", "当前执行步骤：音频转文字"))
                 self.log_queue.put(("log", f"语音识别引擎：✓ {transcript_engine['name']}"))
                 try:
-                    transcript_paths = self._transcribe_audio_from_video(downloaded_path, transcript_dir, tool_paths["ffmpeg"], transcript_engine)
+                    transcript_paths = self._transcribe_audio_from_video(
+                        downloaded_path,
+                        transcript_dir,
+                        tool_paths["ffmpeg"],
+                        transcript_engine,
+                        tool_paths.get("ffprobe"),
+                    )
+                except _TaskCancelledError:
+                    self.log_queue.put(("cancelled", ""))
+                    return
                 except Exception as exc:
                     self.log_queue.put(("error", self._format_stage_error(platform_name, mode, "音频转文字", str(exc), str(exc))))
                     return
@@ -1089,21 +1005,19 @@ class ACANCreatorApp(ctk.CTk):
     def _run_attempts(self, command_attempts, platform_name, task_name, stage, title, source_url):
         all_outputs = []
         for attempt_index, (attempt_name, command) in enumerate(command_attempts, start=1):
-            self.log_queue.put(("log", attempt_name))
-            return_code, output = self._run_command_with_log(command)
-            if output:
-                all_outputs.append(output)
-            if platform_name == "芒果TV" and stage == "下载" and self._is_mgtv_svip_access_filtered(output):
-                message = (
-                    "该视频当前是“SVIP限时抢先看”，Chrome 登录账号没有本片所需的完整播放权限。\n\n"
-                    "ACAN Studio 已在下载前停止，不会再保存2分钟试看文件。"
-                    "请使用拥有SVIP抢先看权益的账号，或等抢先看期结束后重试。"
-                    "程序不能绕过会员、付费或版权权限。"
-                )
-                self.log_queue.put(("error", message))
+            if self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
                 return False, "\n".join(all_outputs).strip()
-            if return_code == 0:
-                self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": ""}))
+
+            self.log_queue.put(("log", attempt_name))
+            result = self._run_command_with_log(command, progress_label="下载进度")
+            if result.output:
+                all_outputs.append(result.output)
+            if result.cancelled or self._is_cancelled():
+                self.log_queue.put(("cancelled", ""))
+                return False, "\n".join(all_outputs).strip()
+            if result.returncode == 0:
+                self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": "", "label": "下载进度"}))
                 return True, "\n".join(all_outputs).strip()
 
             if attempt_index < len(command_attempts):
@@ -1157,11 +1071,6 @@ class ACANCreatorApp(ctk.CTk):
         return candidate
 
     @staticmethod
-    def _is_mgtv_svip_access_filtered(output):
-        output = output or ""
-        return "does not pass filter" in output and MGTV_SVIP_FILTERS[-1] in output
-
-    @staticmethod
     def _mark_incomplete_download(video_path, actual_duration):
         video_path = Path(video_path)
         if re.search(r"_INCOMPLETE_\d+s(?:_\d+)?$", video_path.stem):
@@ -1177,66 +1086,33 @@ class ACANCreatorApp(ctk.CTk):
         except OSError:
             return video_path
 
-    def _run_command_with_log(self, command):
-        output_lines = []
-        log_state = {"last_emit_at": 0.0, "pending": ""}
-        process = subprocess.Popen(
+    def _run_command_with_log(
+        self,
+        command,
+        *,
+        duration_seconds=0.0,
+        progress_label="任务进度",
+        progress_range=(0.0, 100.0),
+    ):
+        start_pct, end_pct = progress_range
+
+        def on_progress(progress):
+            raw_pct = max(0.0, min(100.0, float(progress.get("percent", 0.0))))
+            scaled = start_pct + (end_pct - start_pct) * (raw_pct / 100.0)
+            payload = dict(progress)
+            payload["percent"] = scaled
+            payload.setdefault("label", progress_label)
+            self.log_queue.put(("progress", payload))
+
+        return run_streaming_command(
             command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
             env=self._command_environment(),
+            on_log=lambda msg: self.log_queue.put(("log", msg)),
+            on_progress=on_progress,
+            cancel_event=self._cancel_event,
+            on_process_change=self._set_active_process,
+            duration_seconds=duration_seconds,
         )
-
-        if process.stdout:
-            for line in process.stdout:
-                clean_line = line.rstrip()
-                output_lines.append(clean_line)
-                self._queue_command_log_line(clean_line, log_state)
-                progress = self._parse_ytdlp_progress(clean_line)
-                if progress:
-                    self.log_queue.put(("progress", progress))
-
-        self._flush_command_log_line(log_state)
-        return process.wait(), "\n".join(output_lines).strip()
-
-    @staticmethod
-    def _is_noisy_command_line(line):
-        text = (line or "").strip()
-        if not text:
-            return False
-        lowered = text.lower()
-        if lowered.startswith("frame="):
-            return True
-        if lowered.startswith("[download]") and "%" in lowered:
-            return True
-        return " time=" in lowered and (" bitrate=" in lowered or " speed=" in lowered)
-
-    def _queue_command_log_line(self, line, state, min_interval=0.8):
-        clean_line = (line or "").rstrip()
-        if not clean_line:
-            return
-
-        if not self._is_noisy_command_line(clean_line):
-            self._flush_command_log_line(state)
-            self.log_queue.put(("log", clean_line))
-            return
-
-        now = time.monotonic()
-        if now - state.get("last_emit_at", 0.0) >= min_interval:
-            state["last_emit_at"] = now
-            state["pending"] = ""
-            self.log_queue.put(("log", clean_line))
-        else:
-            state["pending"] = clean_line
-
-    def _flush_command_log_line(self, state):
-        pending = state.get("pending")
-        if pending:
-            state["pending"] = ""
-            state["last_emit_at"] = time.monotonic()
-            self.log_queue.put(("log", pending))
 
     @staticmethod
     def _format_stage_error(platform_name, task_name, stage, reason, output):
@@ -1276,34 +1152,115 @@ class ACANCreatorApp(ctk.CTk):
             return subtitle_dir
         return destination_dir
 
-    def _transcode_to_edit_ready_mp4(self, input_path, fixed_dir, ffmpeg_path):
-        output_path = self._fixed_video_path(input_path, fixed_dir)
+    def _probe_stream_details(self, input_path, ffprobe_path):
+        if not ffprobe_path:
+            return None, None, 0.0
         command = [
-            ffmpeg_path,
-            "-y",
-            "-i",
+            ffprobe_path,
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name,pix_fmt:format=duration",
+            "-of",
+            "json",
             str(input_path),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(output_path),
         ]
-        return_code, output = self._run_command_with_log(command)
-        if return_code != 0:
-            reason = self._extract_error_reason(output)
+        try:
+            proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+            data = json.loads(proc.stdout or "{}")
+        except Exception:
+            return None, None, 0.0
+
+        video_stream = None
+        audio_stream = None
+        for stream in data.get("streams") or []:
+            if stream.get("codec_type") == "video" and video_stream is None:
+                video_stream = stream
+            elif stream.get("codec_type") == "audio" and audio_stream is None:
+                audio_stream = stream
+        try:
+            duration = float(data.get("format", {}).get("duration") or 0.0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        return video_stream, audio_stream, duration
+
+    def _transcode_to_edit_ready_mp4(self, input_path, fixed_dir, ffmpeg_path, ffprobe_path=None):
+        output_path = self._fixed_video_path(input_path, fixed_dir)
+        video_stream, audio_stream, duration_seconds = self._probe_stream_details(input_path, ffprobe_path)
+
+        if is_edit_ready_stream_info(video_stream, audio_stream):
+            self.log_queue.put(("log", "原视频编码已兼容 H.264/AAC，直接快速重封装为剪映兼容 MP4..."))
+            copy_cmd = build_edit_ready_mp4_command(
+                ffmpeg_path,
+                input_path,
+                output_path,
+                stream_copy=True,
+                include_progress=True,
+            )
+            result = self._run_command_with_log(
+                copy_cmd,
+                duration_seconds=duration_seconds,
+                progress_label="重封装进度",
+            )
+            if result.cancelled or self._is_cancelled():
+                raise _TaskCancelledError()
+            if result.returncode == 0:
+                return output_path
+            self.log_queue.put(("log", "快速重封装未成功，自动切换标准转码修复..."))
+
+        use_hw = self._hardware_accel_enabled()
+        if use_hw:
+            self.log_queue.put(("log", "开始修复视频编码：VideoToolbox 硬件加速 H.264 + AAC MP4"))
+            hw_cmd = build_edit_ready_mp4_command(
+                ffmpeg_path,
+                input_path,
+                output_path,
+                hardware_accel=True,
+                include_progress=True,
+            )
+            result = self._run_command_with_log(
+                hw_cmd,
+                duration_seconds=duration_seconds,
+                progress_label="转码进度",
+            )
+            if result.cancelled or self._is_cancelled():
+                raise _TaskCancelledError()
+            if result.returncode == 0:
+                return output_path
+            self.log_queue.put(("log", "VideoToolbox 硬件加速编码失败，自动回退 CPU libx264 编码..."))
+
+        self.log_queue.put(("log", "开始修复视频编码：H.264 + AAC MP4"))
+        sw_cmd = build_edit_ready_mp4_command(
+            ffmpeg_path,
+            input_path,
+            output_path,
+            hardware_accel=False,
+            include_progress=True,
+        )
+        result = self._run_command_with_log(
+            sw_cmd,
+            duration_seconds=duration_seconds,
+            progress_label="转码进度",
+        )
+        if result.cancelled or self._is_cancelled():
+            raise _TaskCancelledError()
+        if result.returncode != 0:
+            reason = self._extract_error_reason(result.output)
             raise RuntimeError(f"视频修复失败：\n{reason}")
         return output_path
+
+    @staticmethod
+    def _frame_signature(frame_path, image_module):
+        with image_module.open(frame_path) as img:
+            thumb = img.convert("L").resize((32, 32))
+            return list(thumb.getdata())
+
+    @staticmethod
+    def _is_similar_frame(sig_a, sig_b, threshold=1.5):
+        if sig_a is None or sig_b is None or len(sig_a) != len(sig_b):
+            return False
+        diff = sum(abs(a - b) for a, b in zip(sig_a, sig_b)) / len(sig_a)
+        return diff < threshold
 
     def _extract_ocr_text(self, video_path, destination_dir, ffmpeg_path, ocr_engine):
         try:
@@ -1326,14 +1283,34 @@ class ACANCreatorApp(ctk.CTk):
                 "fps=1/2",
                 frame_template,
             ]
-            return_code, output = self._run_command_with_log(command)
-            if return_code != 0:
-                reason = self._extract_error_reason(output)
+            result = self._run_command_with_log(command, progress_label="OCR 抽帧")
+            if result.cancelled or self._is_cancelled():
+                raise _TaskCancelledError()
+            if result.returncode != 0:
+                reason = self._extract_error_reason(result.output)
                 raise RuntimeError(f"OCR 抽帧失败：\n{reason}")
 
             frames = sorted(Path(temp_dir).glob("frame_*.png"))
+            total_frames = len(frames)
+            last_signature = None
+            skipped_frames = 0
             for index, frame in enumerate(frames, start=1):
-                self.log_queue.put(("log", f"OCR 识别第 {index}/{len(frames)} 帧"))
+                if self._is_cancelled():
+                    raise _TaskCancelledError()
+
+                percent = (index / total_frames * 100.0) if total_frames else 100.0
+                self.log_queue.put(("progress", {"percent": percent, "speed": "", "eta": "", "label": f"OCR 进度 ({index}/{total_frames})"}))
+
+                try:
+                    signature = self._frame_signature(frame, Image)
+                except Exception:
+                    signature = None
+                if self._is_similar_frame(last_signature, signature):
+                    skipped_frames += 1
+                    continue
+                last_signature = signature
+
+                self.log_queue.put(("log", f"OCR 识别第 {index}/{total_frames} 帧"))
                 text = self._recognize_frame_text(frame, ocr_engine, Image)
 
                 for line in text.splitlines():
@@ -1346,13 +1323,16 @@ class ACANCreatorApp(ctk.CTk):
                     seen.add(key)
                     extracted_lines.append(cleaned)
 
+            if total_frames:
+                self.log_queue.put(("log", f"OCR 识别完成：共 {total_frames} 帧，智能跳过 {skipped_frames} 帧相似画面"))
+
         if not extracted_lines:
             extracted_lines.append("未识别到明显的画面文字。")
 
         output_path.write_text("\n".join(extracted_lines) + "\n", encoding="utf-8")
         return output_path
 
-    def _transcribe_audio_from_video(self, video_path, transcript_dir, ffmpeg_path, transcript_engine):
+    def _transcribe_audio_from_video(self, video_path, transcript_dir, ffmpeg_path, transcript_engine, ffprobe_path=None):
         transcript_dir.mkdir(parents=True, exist_ok=True)
         video_path = Path(video_path)
         txt_path = self._unique_transcript_path(transcript_dir, video_path.stem, ".txt")
@@ -1360,11 +1340,13 @@ class ACANCreatorApp(ctk.CTk):
         self.log_queue.put(("log", f"当前视频文件：{video_path}"))
         self.log_queue.put(("log", f"使用的语音识别引擎：{transcript_engine['name']}"))
 
+        _, _, duration_seconds = self._probe_stream_details(video_path, ffprobe_path)
+
         with tempfile.TemporaryDirectory(prefix="acan_transcript_") as temp_dir:
             wav_path = Path(temp_dir) / f"{video_path.stem}.wav"
             self.log_queue.put(("log", f"提取音频路径：{wav_path}"))
             self.log_queue.put(("log", "识别进度：正在提取 16kHz 单声道 WAV"))
-            command = [
+            command = with_ffmpeg_progress_args([
                 ffmpeg_path,
                 "-y",
                 "-i",
@@ -1377,15 +1359,26 @@ class ACANCreatorApp(ctk.CTk):
                 "-acodec",
                 "pcm_s16le",
                 str(wav_path),
-            ]
-            return_code, output = self._run_command_with_log(command)
-            if return_code != 0:
-                reason = self._extract_error_reason(output)
+            ])
+            result = self._run_command_with_log(
+                command,
+                duration_seconds=duration_seconds,
+                progress_label="提取音频",
+                progress_range=(0.0, 20.0),
+            )
+            if result.cancelled or self._is_cancelled():
+                raise _TaskCancelledError()
+            if result.returncode != 0:
+                reason = self._extract_error_reason(result.output)
                 self.log_queue.put(("log", f"失败原因：{reason}"))
                 raise RuntimeError(f"音频提取失败：\n{reason}")
 
             self.log_queue.put(("log", "识别进度：正在加载语音识别模型"))
-            segments = self._run_transcript_engine(wav_path, transcript_engine, ffmpeg_path)
+            self.log_queue.put(("progress", {"percent": 25.0, "speed": "", "eta": "", "label": "语音识别"}))
+            segments = self._run_transcript_engine(wav_path, transcript_engine, ffmpeg_path, duration_seconds=duration_seconds)
+            if self._is_cancelled():
+                raise _TaskCancelledError()
+            self.log_queue.put(("progress", {"percent": 100.0, "speed": "", "eta": "", "label": "语音识别"}))
             self.log_queue.put(("log", f"识别进度：识别完成，共 {len(segments)} 个片段"))
 
         plain_text = "\n".join(segment["text"].strip() for segment in segments if segment["text"].strip())
@@ -1398,7 +1391,7 @@ class ACANCreatorApp(ctk.CTk):
         self.log_queue.put(("log", f"输出文件路径：{srt_path}"))
         return [txt_path, srt_path]
 
-    def _run_transcript_engine(self, wav_path, transcript_engine, ffmpeg_path=None):
+    def _run_transcript_engine(self, wav_path, transcript_engine, ffmpeg_path=None, duration_seconds=0.0):
         # OpenAI Whisper internally calls an executable named "ffmpeg".
         # The packaged app may not inherit Homebrew's PATH, so add the detected
         # ffmpeg directory before loading/transcribing.
@@ -1426,9 +1419,15 @@ class ACANCreatorApp(ctk.CTk):
                 language=None,
                 initial_prompt="以下音频可能包含中文采访、口播或普通话内容。",
             )
+            total_duration = duration_seconds or getattr(info, "duration", 0.0) or 0.0
             collected_segments = []
             for index, segment in enumerate(segments, start=1):
+                if self._is_cancelled():
+                    raise _TaskCancelledError()
                 collected_segments.append({"start": segment.start, "end": segment.end, "text": segment.text})
+                if total_duration > 0:
+                    pct = 25.0 + 75.0 * min(1.0, float(segment.end) / float(total_duration))
+                    self.log_queue.put(("progress", {"percent": pct, "speed": "", "eta": "", "label": "语音识别"}))
                 if index % 5 == 0:
                     self.log_queue.put(("log", f"识别进度：已识别 {index} 个片段"))
             return collected_segments
@@ -1458,59 +1457,57 @@ class ACANCreatorApp(ctk.CTk):
         ]
 
     def _run_whisper_cli(self, wav_path, whisper_path, ffmpeg_path=None):
-        output_dir = Path(tempfile.mkdtemp(prefix="acan_whisper_cli_"))
-        self.log_queue.put(("log", f"识别进度：调用 Whisper 命令行：{whisper_path}"))
-        self.log_queue.put(("log", "识别进度：正在自动识别语言，中文内容会自动识别"))
+        with tempfile.TemporaryDirectory(prefix="acan_whisper_cli_") as temp_dir:
+            output_dir = Path(temp_dir)
+            self.log_queue.put(("log", f"识别进度：调用 Whisper 命令行：{whisper_path}"))
+            self.log_queue.put(("log", "识别进度：正在自动识别语言，中文内容会自动识别"))
 
-        env = os.environ.copy()
-        if ffmpeg_path:
-            ffmpeg_dir = str(Path(ffmpeg_path).parent)
-            env["PATH"] = ffmpeg_dir + os.pathsep + env.get("PATH", "")
+            env = self._command_environment()
+            if ffmpeg_path:
+                ffmpeg_dir = str(Path(ffmpeg_path).parent)
+                env["PATH"] = ffmpeg_dir + os.pathsep + env.get("PATH", "")
 
-        command = [
-            str(whisper_path),
-            str(wav_path),
-            "--model",
-            "base",
-            "--task",
-            "transcribe",
-            "--output_dir",
-            str(output_dir),
-            "--output_format",
-            "all",
-            "--initial_prompt",
-            "以下音频可能包含中文采访、口播或普通话内容。",
-        ]
+            command = [
+                str(whisper_path),
+                str(wav_path),
+                "--model",
+                "base",
+                "--task",
+                "transcribe",
+                "--output_dir",
+                str(output_dir),
+                "--output_format",
+                "all",
+                "--initial_prompt",
+                "以下音频可能包含中文采访、口播或普通话内容。",
+            ]
 
-        process = subprocess.run(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env=env,
-        )
-        output = process.stdout or ""
-        for line in output.splitlines():
-            cleaned = line.strip()
-            if cleaned:
-                self.log_queue.put(("log", cleaned))
+            result = run_streaming_command(
+                command,
+                env=env,
+                on_log=lambda msg: self.log_queue.put(("log", msg)),
+                cancel_event=self._cancel_event,
+                on_process_change=self._set_active_process,
+            )
+            if result.cancelled or self._is_cancelled():
+                raise _TaskCancelledError()
 
-        if process.returncode != 0:
-            reason = self._extract_error_reason(output)
-            raise RuntimeError(f"Whisper 命令行识别失败：\n{reason}")
+            if result.returncode != 0:
+                reason = self._extract_error_reason(result.output)
+                raise RuntimeError(f"Whisper 命令行识别失败：\n{reason}")
 
-        srt_files = sorted(output_dir.glob("*.srt"), key=lambda path: path.stat().st_mtime, reverse=True)
-        txt_files = sorted(output_dir.glob("*.txt"), key=lambda path: path.stat().st_mtime, reverse=True)
+            srt_files = sorted(output_dir.glob("*.srt"), key=lambda path: path.stat().st_mtime, reverse=True)
+            txt_files = sorted(output_dir.glob("*.txt"), key=lambda path: path.stat().st_mtime, reverse=True)
 
-        if srt_files:
-            return self._segments_from_srt(srt_files[0].read_text(encoding="utf-8", errors="ignore"))
+            if srt_files:
+                return self._segments_from_srt(srt_files[0].read_text(encoding="utf-8", errors="ignore"))
 
-        if txt_files:
-            text = txt_files[0].read_text(encoding="utf-8", errors="ignore").strip()
-            if text:
-                return [{"start": 0.0, "end": 1.0, "text": text}]
+            if txt_files:
+                text = txt_files[0].read_text(encoding="utf-8", errors="ignore").strip()
+                if text:
+                    return [{"start": 0.0, "end": 1.0, "text": text}]
 
-        return []
+            return []
 
     @staticmethod
     def _segments_from_srt(content):
@@ -1609,7 +1606,7 @@ class ACANCreatorApp(ctk.CTk):
         self.url_entry.delete("1.0", "end")
         self.platform_label.configure(text="识别平台：等待粘贴链接")
         if hasattr(self, "content_type_label"):
-            self.content_type_label.configure(text="内容类型：等待识别")
+            self.content_type_label.configure(text="类型：等待识别")
         self._write_log("已清空链接输入框")
 
     def copy_logs(self):
@@ -1622,6 +1619,11 @@ class ACANCreatorApp(ctk.CTk):
         self.clipboard_append(logs)
         self._write_log("日志已复制到剪贴板")
 
+    def clear_logs(self):
+        self.log_text.delete("1.0", "end")
+        self._visible_log_lines = 0
+        self._write_log("日志窗口已清空")
+
     def copy_command(self):
         if not self.last_command_text:
             self._show_info("暂无可复制的下载命令。请先粘贴链接并开始下载。")
@@ -1632,37 +1634,56 @@ class ACANCreatorApp(ctk.CTk):
         self._write_log("下载命令已复制到剪贴板")
 
     def check_backend_tools(self):
-        self._write_log("========== 后台工具检测 ==========")
-        self._log_tool_status("yt-dlp", ["yt-dlp", "--version"])
-        self._log_tool_status("Deno（YouTube JavaScript）", ["deno", "--version"])
-        self._log_tool_status("ffmpeg", ["ffmpeg", "-version"])
+        self._write_log("正在后台检测工具环境...")
+        if hasattr(self, "check_tools_button"):
+            self.check_tools_button.configure(state="disabled")
+        if hasattr(self, "action_check_tools_button"):
+            self.action_check_tools_button.configure(state="disabled")
+        threading.Thread(target=self._check_backend_tools_worker, daemon=True).start()
 
-        cookie_source = self.settings.get("cookie_source", "不使用")
-        if cookie_source == "Cookies.txt":
-            cookies_txt = self.settings.get("cookies_txt", "").strip()
-            if cookies_txt and Path(cookies_txt).expanduser().is_file():
-                self._write_log("Cookies.txt：可读取")
-            else:
-                self._write_log("Cookies.txt：未找到，请重新导入文件")
-        elif cookie_source == "浏览器" and self.settings.get("use_browser_cookie", False):
-            browser_label = self.settings.get("browser", "自动")
-            display_name = "Chrome" if browser_label == "自动" else browser_label
-            if not self._browser_available(browser_label):
-                self._write_log(f"{display_name} Cookie：已启用，但未检测到该浏览器")
-            else:
-                cookie_status, _ = self._browser_cookie_access_status(browser_label)
-                if cookie_status == "readable":
-                    self._write_log(f"{display_name} Cookie：数据库可读取，登录状态将在下载时验证")
-                elif cookie_status == "permission_denied":
-                    self._write_log(f"{display_name} Cookie：macOS 已拒绝读取，请授予 ACAN Studio 完全磁盘访问权限")
+    def _check_backend_tools_worker(self):
+        try:
+            self.log_queue.put(("log", "========== 后台工具检测 =========="))
+            self._log_tool_status("yt-dlp", ["yt-dlp", "--version"])
+            self._log_tool_status("Deno（YouTube JavaScript）", ["deno", "--version"])
+            self._log_tool_status("ffmpeg", ["ffmpeg", "-version"])
+
+            cookie_source = self.settings.get("cookie_source", "不使用")
+            if cookie_source == "Cookies.txt":
+                cookies_txt = self.settings.get("cookies_txt", "").strip()
+                if cookies_txt and Path(cookies_txt).expanduser().is_file():
+                    self.log_queue.put(("log", "Cookies.txt：可读取"))
                 else:
-                    self._write_log(f"{display_name} Cookie：未找到 Cookie 数据库")
-        else:
-            self._write_log("Cookie：未启用（可在设置中主动开启）")
+                    self.log_queue.put(("log", "Cookies.txt：未找到，请重新导入文件"))
+            elif cookie_source == "浏览器" and self.settings.get("use_browser_cookie", False):
+                browser_label = self.settings.get("browser", "自动")
+                display_name = "Chrome" if browser_label == "自动" else browser_label
+                if not self._browser_available(browser_label):
+                    self.log_queue.put(("log", f"{display_name} Cookie：已启用，但未检测到该浏览器"))
+                else:
+                    cookie_status, _ = self._browser_cookie_access_status(browser_label)
+                    if cookie_status == "readable":
+                        self.log_queue.put(("log", f"{display_name} Cookie：数据库可读取，登录状态将在下载时验证"))
+                    elif cookie_status == "permission_denied":
+                        self.log_queue.put(("log", f"{display_name} Cookie：macOS 已拒绝读取，请授予 ACAN Studio 完全磁盘访问权限"))
+                    else:
+                        self.log_queue.put(("log", f"{display_name} Cookie：未找到 Cookie 数据库"))
+            else:
+                self.log_queue.put(("log", "Cookie：未启用（可在设置中主动开启）"))
 
-        self._log_ocr_engine_status()
-        self._log_transcript_engine_status()
-        self._write_log("========== 检测完成 ==========")
+            self._log_ocr_engine_status()
+            self._log_transcript_engine_status()
+            self.log_queue.put(("log", "========== 检测完成 =========="))
+        finally:
+            self.log_queue.put(("ui", self._restore_check_tools_buttons))
+
+    def _restore_check_tools_buttons(self):
+        if self.worker_thread and self.worker_thread.is_alive():
+            return
+        if hasattr(self, "check_tools_button"):
+            self.check_tools_button.configure(state="normal")
+        if hasattr(self, "action_check_tools_button"):
+            self.action_check_tools_button.configure(state="normal")
 
     def refresh_cookie_status(self):
         self._write_log("正在重新读取 Cookie 状态...")
@@ -1750,10 +1771,10 @@ class ACANCreatorApp(ctk.CTk):
     def _log_tool_status(self, tool_name, version_command):
         tool_path = self._find_tool(tool_name)
         if not tool_path:
-            self._write_log(f"{tool_name}：未找到")
+            self._emit_log(f"{tool_name}：未找到")
             return
 
-        self._write_log(f"{tool_name}：{tool_path}")
+        self._emit_log(f"{tool_name}：{tool_path}")
         try:
             command = [tool_path, *version_command[1:]]
             result = subprocess.run(
@@ -1766,9 +1787,9 @@ class ACANCreatorApp(ctk.CTk):
             )
             output = (result.stdout or result.stderr or "").strip().splitlines()
             if output:
-                self._write_log(f"{tool_name} 版本：{output[0]}")
+                self._emit_log(f"{tool_name} 版本：{output[0]}")
         except Exception as exc:
-            self._write_log(f"{tool_name} 版本检测失败：{exc}")
+            self._emit_log(f"{tool_name} 版本检测失败：{exc}")
 
     def extract_mp3(self):
         file_path = filedialog.askopenfilename(
@@ -1874,6 +1895,7 @@ class ACANCreatorApp(ctk.CTk):
             self._show_error(message)
             return
 
+        self._cancel_event.clear()
         self._set_working(True, "正在执行：音频转文字")
         self._set_progress(0, "音频转文字：准备开始")
         self._write_log("当前执行步骤：音频转文字")
@@ -1881,20 +1903,29 @@ class ACANCreatorApp(ctk.CTk):
         self._write_log(f"当前视频文件：{video_path}")
         self._write_log(f"保存位置：{transcript_dir}")
 
+        ffprobe_path = self._find_tool("ffprobe")
         self.worker_thread = threading.Thread(
             target=self._local_transcript_worker,
-            args=(video_path, transcript_dir, ffmpeg_path, transcript_engine),
+            args=(video_path, transcript_dir, ffmpeg_path, transcript_engine, ffprobe_path),
             daemon=True,
         )
         self.worker_thread.start()
 
-    def _local_transcript_worker(self, video_path, transcript_dir, ffmpeg_path, transcript_engine):
+    def _local_transcript_worker(self, video_path, transcript_dir, ffmpeg_path, transcript_engine, ffprobe_path=None):
         try:
-            transcript_paths = self._transcribe_audio_from_video(video_path, transcript_dir, ffmpeg_path, transcript_engine)
+            transcript_paths = self._transcribe_audio_from_video(
+                video_path,
+                transcript_dir,
+                ffmpeg_path,
+                transcript_engine,
+                ffprobe_path,
+            )
             for path in transcript_paths:
                 self.log_queue.put(("log", f"音频转文字已生成：{path}"))
             self.log_queue.put(("open", str(transcript_paths[0] if transcript_paths else transcript_dir)))
             self.log_queue.put(("done", "完成"))
+        except _TaskCancelledError:
+            self.log_queue.put(("cancelled", ""))
         except Exception as exc:
             self.log_queue.put(("error", f"音频转文字失败：{exc}"))
 
@@ -1935,10 +1966,24 @@ class ACANCreatorApp(ctk.CTk):
         compressed_dir = self._download_root() / COMPRESSED_DIR_NAME
         compressed_dir.mkdir(parents=True, exist_ok=True)
 
+        self._cancel_event.clear()
+        self._set_working(True, "正在分析视频信息...")
+        self._set_progress(0, "压缩视频：正在读取视频信息")
+        self.worker_thread = threading.Thread(
+            target=self._prepare_compress_jobs_worker,
+            args=(file_paths, target_size_mb, compressed_dir, ffmpeg_path, ffprobe_path),
+            daemon=True,
+        )
+        self.worker_thread.start()
+
+    def _prepare_compress_jobs_worker(self, file_paths, target_size_mb, compressed_dir, ffmpeg_path, ffprobe_path):
         jobs = []
         low_bitrate_items = []
         try:
             for file_path in file_paths:
+                if self._is_cancelled():
+                    self.log_queue.put(("cancelled", ""))
+                    return
                 input_path = Path(file_path)
                 duration_seconds = self._get_video_duration_seconds(input_path, ffprobe_path)
                 video_bitrate_kbps, audio_bitrate_kbps = self._calculate_target_bitrates(
@@ -1959,35 +2004,56 @@ class ACANCreatorApp(ctk.CTk):
                 if video_bitrate_kbps < 250:
                     low_bitrate_items.append(f"{input_path.name}：{video_bitrate_kbps}k")
         except Exception as exc:
-            message = f"读取视频信息失败：{exc}"
-            self._write_log(message)
-            self._show_error(message)
+            self.log_queue.put(("error", f"读取视频信息失败：{exc}"))
             return
 
         if low_bitrate_items:
-            should_continue = messagebox.askyesno(
-                "目标大小可能过小",
-                "以下视频计算出的视频码率低于 250k，画质可能严重下降：\n\n"
-                + "\n".join(low_bitrate_items[:8])
-                + ("\n……" if len(low_bitrate_items) > 8 else "")
-                + "\n\n是否继续压缩？",
+            self.log_queue.put(
+                (
+                    "ui",
+                    lambda: self._confirm_low_bitrate_compression(
+                        jobs,
+                        low_bitrate_items,
+                        target_size_mb,
+                        compressed_dir,
+                        ffmpeg_path,
+                    ),
+                )
             )
-            if not should_continue:
-                return
+            return
 
+        self._start_compress_jobs_in_worker(jobs, target_size_mb, compressed_dir, ffmpeg_path)
+
+    def _confirm_low_bitrate_compression(self, jobs, low_bitrate_items, target_size_mb, compressed_dir, ffmpeg_path):
+        should_continue = messagebox.askyesno(
+            "目标大小可能过小",
+            "以下视频计算出的视频码率低于 250k，画质可能严重下降：\n\n"
+            + "\n".join(low_bitrate_items[:8])
+            + ("\n……" if len(low_bitrate_items) > 8 else "")
+            + "\n\n是否继续压缩？",
+        )
+        if not should_continue:
+            self._set_working(False, "已取消")
+            self._set_progress(0, "任务进度：已取消")
+            return
+
+        self._cancel_event.clear()
         self._set_working(True, "正在压缩视频")
-        self._set_progress(0, "压缩视频：准备开始")
-        self._write_log("当前执行步骤：按目标大小压缩视频")
-        self._write_log(f"目标大小：{target_size_mb:g}MB")
-        self._write_log(f"待压缩文件数：{len(jobs)}")
-        self._write_log(f"输出文件夹：{compressed_dir}")
-
         self.worker_thread = threading.Thread(
-            target=self._compress_video_worker,
-            args=(jobs, ffmpeg_path),
+            target=self._start_compress_jobs_in_worker,
+            args=(jobs, target_size_mb, compressed_dir, ffmpeg_path),
             daemon=True,
         )
         self.worker_thread.start()
+
+    def _start_compress_jobs_in_worker(self, jobs, target_size_mb, compressed_dir, ffmpeg_path):
+        self.log_queue.put(("ui", lambda: self._set_working(True, "正在压缩视频")))
+        self.log_queue.put(("progress", {"percent": 0, "speed": "", "eta": "", "label": "压缩进度"}))
+        self.log_queue.put(("log", "当前执行步骤：按目标大小压缩视频"))
+        self.log_queue.put(("log", f"目标大小：{target_size_mb:g}MB"))
+        self.log_queue.put(("log", f"待压缩文件数：{len(jobs)}"))
+        self.log_queue.put(("log", f"输出文件夹：{compressed_dir}"))
+        self._compress_video_worker(jobs, ffmpeg_path)
 
     def _choose_compression_target_size(self):
         dialog = ctk.CTkToplevel(self)
@@ -2103,6 +2169,7 @@ class ACANCreatorApp(ctk.CTk):
         info = {
             "resolution": "未识别",
             "duration": "未识别",
+            "duration_seconds": 0.0,
             "size": self._format_file_size(Path(input_path).stat().st_size) if Path(input_path).exists() else "未识别",
         }
 
@@ -2135,6 +2202,7 @@ class ACANCreatorApp(ctk.CTk):
             duration = float(data.get("format", {}).get("duration") or 0)
             if duration > 0:
                 info["duration"] = self._format_duration(duration)
+                info["duration_seconds"] = duration
         except Exception as exc:
             info["duration"] = f"未识别（{exc}）"
 
@@ -2148,6 +2216,10 @@ class ACANCreatorApp(ctk.CTk):
         try:
             total_jobs = len(jobs)
             for index, job in enumerate(jobs, start=1):
+                if self._is_cancelled():
+                    self.log_queue.put(("cancelled", ""))
+                    return
+
                 input_path = job["input_path"]
                 output_path = job["output_path"]
                 target_size_mb = job["target_size_mb"]
@@ -2155,8 +2227,10 @@ class ACANCreatorApp(ctk.CTk):
                 audio_bitrate_kbps = job["audio_bitrate_kbps"]
                 duration_seconds = job["duration_seconds"]
 
-                base_percent = int((index - 1) / total_jobs * 100)
-                self.log_queue.put(("progress", {"percent": base_percent, "speed": "", "eta": ""}))
+                job_start = (index - 1) / total_jobs * 100.0
+                job_mid = (index - 0.5) / total_jobs * 100.0
+                job_end = index / total_jobs * 100.0
+                self.log_queue.put(("progress", {"percent": job_start, "speed": "", "eta": "", "label": f"压缩进度 ({index}/{total_jobs})"}))
                 self.log_queue.put(("log", f"[{index}/{total_jobs}] 正在压缩：{input_path.name}"))
                 self.log_queue.put(("log", f"目标大小：{target_size_mb:g}MB"))
                 self.log_queue.put(("log", f"视频时长：{self._format_duration(duration_seconds)}"))
@@ -2167,79 +2241,53 @@ class ACANCreatorApp(ctk.CTk):
                 with tempfile.TemporaryDirectory(prefix="acan_ffmpeg_pass_") as temp_dir:
                     passlog_prefix = str(Path(temp_dir) / f"pass_{input_path.stem}")
                     null_output = "NUL" if sys.platform.startswith("win") else "/dev/null"
-
-                    pass1_command = [
+                    pass1_command, pass2_command = build_compress_pass_commands(
                         ffmpeg_path,
-                        "-y",
-                        "-i",
-                        str(input_path),
-                        "-map",
-                        "0:v:0",
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "medium",
-                        "-b:v",
-                        f"{video_bitrate_kbps}k",
-                        "-pass",
-                        "1",
-                        "-passlogfile",
+                        input_path,
+                        output_path,
+                        video_bitrate_kbps,
+                        audio_bitrate_kbps,
                         passlog_prefix,
-                        "-an",
-                        "-f",
-                        "mp4",
                         null_output,
-                    ]
-
-                    pass2_command = [
-                        ffmpeg_path,
-                        "-y",
-                        "-i",
-                        str(input_path),
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        "0:a:0?",
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "medium",
-                        "-b:v",
-                        f"{video_bitrate_kbps}k",
-                        "-pass",
-                        "2",
-                        "-passlogfile",
-                        passlog_prefix,
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        f"{audio_bitrate_kbps}k",
-                        "-movflags",
-                        "+faststart",
-                        str(output_path),
-                    ]
+                        include_progress=True,
+                    )
 
                     self.log_queue.put(("log", "第一遍：分析视频码率……"))
-                    return_code, output = self._run_command_with_log(pass1_command)
-                    if return_code != 0:
-                        reason = self._extract_error_reason(output)
+                    result = self._run_command_with_log(
+                        pass1_command,
+                        duration_seconds=duration_seconds,
+                        progress_label=f"压缩第1遍 ({index}/{total_jobs})",
+                        progress_range=(job_start, job_mid),
+                    )
+                    if result.cancelled or self._is_cancelled():
+                        self.log_queue.put(("cancelled", ""))
+                        return
+                    if result.returncode != 0:
+                        reason = self._extract_error_reason(result.output)
                         self.log_queue.put(("error", f"压缩视频失败：\n{reason}\n\n完整错误输出已保留在日志窗口。"))
                         return
 
                     self.log_queue.put(("log", "第二遍：正式压缩导出……"))
-                    return_code, output = self._run_command_with_log(pass2_command)
-                    if return_code != 0:
-                        reason = self._extract_error_reason(output)
+                    result = self._run_command_with_log(
+                        pass2_command,
+                        duration_seconds=duration_seconds,
+                        progress_label=f"压缩第2遍 ({index}/{total_jobs})",
+                        progress_range=(job_mid, job_end),
+                    )
+                    if result.cancelled or self._is_cancelled():
+                        self.log_queue.put(("cancelled", ""))
+                        return
+                    if result.returncode != 0:
+                        reason = self._extract_error_reason(result.output)
                         self.log_queue.put(("error", f"压缩视频失败：\n{reason}\n\n完整错误输出已保留在日志窗口。"))
                         return
 
                 final_size_mb = output_path.stat().st_size / 1024 / 1024 if output_path.exists() else 0
-                done_percent = int(index / total_jobs * 100)
-                self.log_queue.put(("progress", {"percent": done_percent, "speed": "", "eta": ""}))
+                self.log_queue.put(("progress", {"percent": job_end, "speed": "", "eta": "", "label": f"压缩进度 ({index}/{total_jobs})"}))
                 self.log_queue.put(("log", f"压缩完成：{output_path}"))
                 self.log_queue.put(("log", f"最终大小：{final_size_mb:.1f}MB"))
 
-            self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": ""}))
+            self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": "", "label": "压缩进度"}))
             self.log_queue.put(("open", str(jobs[-1]["output_path"].parent if jobs else self._download_root() / COMPRESSED_DIR_NAME)))
             self.log_queue.put(("done", "完成"))
         except Exception as exc:
@@ -2286,6 +2334,7 @@ class ACANCreatorApp(ctk.CTk):
             output_path = self._unique_enhanced_path(enhanced_dir, input_path.stem)
             jobs.append({"input_path": input_path, "output_path": output_path})
 
+        self._cancel_event.clear()
         self._set_working(True, "正在修复画质")
         self._set_progress(0, "修复画质：准备开始")
         self._write_log("当前执行步骤：修复画质4K")
@@ -2370,13 +2419,20 @@ class ACANCreatorApp(ctk.CTk):
         try:
             total_jobs = len(jobs)
             ffprobe_path = self._find_tool("ffprobe")
+            use_hw = self._hardware_accel_enabled()
             for index, job in enumerate(jobs, start=1):
+                if self._is_cancelled():
+                    self.log_queue.put(("cancelled", ""))
+                    return
+
                 input_path = job["input_path"]
                 output_path = job["output_path"]
-                base_percent = int((index - 1) / total_jobs * 100)
+                job_start = (index - 1) / total_jobs * 100.0
+                job_end = index / total_jobs * 100.0
                 video_info = self._read_video_info(input_path, ffprobe_path)
+                duration_seconds = video_info.get("duration_seconds", 0.0)
 
-                self.log_queue.put(("progress", {"percent": base_percent, "speed": "", "eta": ""}))
+                self.log_queue.put(("progress", {"percent": job_start, "speed": "", "eta": "", "label": f"画质增强 ({index}/{total_jobs})"}))
                 self.log_queue.put(("log", "正在分析视频："))
                 self.log_queue.put(("log", f"文件：{input_path.name}"))
                 self.log_queue.put(("log", f"分辨率：{video_info['resolution']}"))
@@ -2387,22 +2443,55 @@ class ACANCreatorApp(ctk.CTk):
                 self.log_queue.put(("log", f"[{index}/{total_jobs}] 正在修复画质：{input_path.name}"))
                 self.log_queue.put(("log", f"修复模式：{mode}"))
                 self.log_queue.put(("log", f"输出路径：{output_path}"))
-                mid_percent = int((index - 0.5) / total_jobs * 100)
-                self.log_queue.put(("progress", {"percent": mid_percent, "speed": "", "eta": ""}))
 
-                command = self._enhance_ffmpeg_command(ffmpeg_path, input_path, output_path, mode)
-                return_code, output = self._run_command_with_log(command)
-                if return_code != 0:
-                    reason = self._extract_error_reason(output)
+                command = self._enhance_ffmpeg_command(
+                    ffmpeg_path,
+                    input_path,
+                    output_path,
+                    mode,
+                    hardware_accel=use_hw,
+                    include_progress=True,
+                )
+                result = self._run_command_with_log(
+                    command,
+                    duration_seconds=duration_seconds,
+                    progress_label=f"画质增强 ({index}/{total_jobs})",
+                    progress_range=(job_start, job_end),
+                )
+                if result.cancelled or self._is_cancelled():
+                    self.log_queue.put(("cancelled", ""))
+                    return
+
+                if result.returncode != 0 and use_hw:
+                    self.log_queue.put(("log", "VideoToolbox 硬件加速编码失败，自动回退 CPU libx264 编码..."))
+                    fallback_cmd = self._enhance_ffmpeg_command(
+                        ffmpeg_path,
+                        input_path,
+                        output_path,
+                        mode,
+                        hardware_accel=False,
+                        include_progress=True,
+                    )
+                    result = self._run_command_with_log(
+                        fallback_cmd,
+                        duration_seconds=duration_seconds,
+                        progress_label=f"画质增强 ({index}/{total_jobs})",
+                        progress_range=(job_start, job_end),
+                    )
+                    if result.cancelled or self._is_cancelled():
+                        self.log_queue.put(("cancelled", ""))
+                        return
+
+                if result.returncode != 0:
+                    reason = self._extract_error_reason(result.output)
                     self.log_queue.put(("error", f"修复画质失败：\n{reason}\n\n完整错误输出已保留在日志窗口。"))
                     return
 
-                done_percent = int(index / total_jobs * 100)
-                self.log_queue.put(("progress", {"percent": done_percent, "speed": "", "eta": ""}))
+                self.log_queue.put(("progress", {"percent": job_end, "speed": "", "eta": "", "label": f"画质增强 ({index}/{total_jobs})"}))
                 self.log_queue.put(("log", f"修复完成：{output_path}"))
 
             enhanced_dir = jobs[-1]["output_path"].parent if jobs else self._download_root() / ENHANCED_DIR_NAME
-            self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": ""}))
+            self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": "", "label": "画质增强"}))
             self.log_queue.put(("log", f"修复画质完成，文件已保存到：{enhanced_dir}"))
             self.log_queue.put(("open", str(enhanced_dir)))
             self.log_queue.put(("done", "完成"))
@@ -2410,39 +2499,15 @@ class ACANCreatorApp(ctk.CTk):
             self.log_queue.put(("error", f"修复画质失败：{exc}"))
 
     @staticmethod
-    def _enhance_ffmpeg_command(ffmpeg_path, input_path, output_path, mode):
-        if mode == "快速增强":
-            vf_filter = "hqdn3d=0.8:0.8:3:3,unsharp=3:3:0.4:3:3:0.2"
-            preset = "medium"
-            crf = "18"
-        else:
-            vf_filter = "scale=3840:-2:flags=lanczos,hqdn3d=1.5:1.5:6:6,unsharp=5:5:0.8:3:3:0.4"
-            preset = "slow"
-            crf = "18"
-
-        return [
+    def _enhance_ffmpeg_command(ffmpeg_path, input_path, output_path, mode, hardware_accel=False, include_progress=False):
+        return build_enhance_ffmpeg_command(
             ffmpeg_path,
-            "-y",
-            "-i",
-            str(input_path),
-            "-vf",
-            vf_filter,
-            "-c:v",
-            "libx264",
-            "-preset",
-            preset,
-            "-crf",
-            crf,
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(output_path),
-        ]
+            input_path,
+            output_path,
+            mode,
+            hardware_accel=hardware_accel,
+            include_progress=include_progress,
+        )
 
     def _platform_for_local_path(self, path):
         path_text = str(path)
@@ -2485,15 +2550,17 @@ class ACANCreatorApp(ctk.CTk):
         for attempt_name, attempt_command in command_attempts:
             resolved_attempts.append((attempt_name, [tool_paths.get(attempt_command[0], attempt_command[0])] + attempt_command[1:]))
 
+        self._cancel_event.clear()
         self._set_working(True, title)
-        self._set_progress(0, "下载进度：准备开始")
+        self._set_progress(0, "任务进度：准备开始")
         self._write_log(title)
         self._write_log(f"保存位置：{open_path.parent if open_path.is_file() else open_path}")
         started_at = datetime.now().timestamp()
 
+        ffprobe_path = self._find_tool("ffprobe")
         self.worker_thread = threading.Thread(
             target=self._task_worker,
-            args=(title, resolved_attempts, done_message, open_path, reveal_latest_from, started_at, source_url),
+            args=(title, resolved_attempts, done_message, open_path, reveal_latest_from, started_at, source_url, ffprobe_path),
             daemon=True,
         )
         self.worker_thread.start()
@@ -2505,45 +2572,44 @@ class ACANCreatorApp(ctk.CTk):
             resolved_attempts.append((attempt_name, [tool_paths.get(attempt_command[0], attempt_command[0])] + attempt_command[1:]))
         return resolved_attempts
 
-    def _task_worker(self, title, command_attempts, done_message, open_path, reveal_latest_from, started_at, source_url):
-        output_lines = []
-        full_output = ""
+    def _task_worker(self, title, command_attempts, done_message, open_path, reveal_latest_from, started_at, source_url, ffprobe_path=None):
         all_outputs = []
 
         try:
             for attempt_index, (attempt_name, command) in enumerate(command_attempts, start=1):
-                output_lines = []
-                log_state = {"last_emit_at": 0.0, "pending": ""}
+                if self._is_cancelled():
+                    self.log_queue.put(("cancelled", ""))
+                    return
+
                 self.log_queue.put(("log", attempt_name))
-                process = subprocess.Popen(
-                    command,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    env=self._command_environment(),
+                duration_seconds = 0.0
+                run_command = command
+                if command and Path(command[0]).name.startswith("ffmpeg"):
+                    run_command = with_ffmpeg_progress_args(command)
+                    if "-i" in command:
+                        try:
+                            input_idx = command.index("-i") + 1
+                            if input_idx < len(command):
+                                _, _, duration_seconds = self._probe_stream_details(command[input_idx], ffprobe_path)
+                        except Exception:
+                            duration_seconds = 0.0
+
+                result = self._run_command_with_log(
+                    run_command,
+                    duration_seconds=duration_seconds,
+                    progress_label=title.replace("正在", ""),
                 )
-
-                if process.stdout:
-                    for line in process.stdout:
-                        clean_line = line.rstrip()
-                        output_lines.append(clean_line)
-                        self._queue_command_log_line(clean_line, log_state)
-                        progress = self._parse_ytdlp_progress(clean_line)
-                        if progress:
-                            self.log_queue.put(("progress", progress))
-
-                self._flush_command_log_line(log_state)
-                return_code = process.wait()
-                full_output = "\n".join(output_lines).strip()
-                if full_output:
-                    all_outputs.append(full_output)
-                if return_code != 0:
+                if result.output:
+                    all_outputs.append(result.output)
+                if result.cancelled or self._is_cancelled():
+                    self.log_queue.put(("cancelled", ""))
+                    return
+                if result.returncode != 0:
                     if attempt_index < len(command_attempts):
                         self.log_queue.put(("log", f"{attempt_name}失败，准备自动重试。"))
                         continue
 
-                    combined_output = "\n".join(all_outputs).strip() or full_output
+                    combined_output = "\n".join(all_outputs).strip() or result.output
                     reason = self._extract_error_reason(combined_output)
                     self.log_queue.put(("log", "任务失败，完整错误输出已保留在日志窗口。"))
                     if "抖音" in title:
@@ -2554,7 +2620,7 @@ class ACANCreatorApp(ctk.CTk):
                     self.log_queue.put(("error", f"{title}失败：\n{reason}\n\n完整输出请查看日志窗口。"))
                     return
 
-                self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": ""}))
+                self.log_queue.put(("progress", {"percent": 100, "speed": "", "eta": "", "label": "任务进度"}))
                 break
 
             reveal_path = self._latest_file_since(reveal_latest_from, started_at) if reveal_latest_from else open_path
@@ -2600,6 +2666,10 @@ class ACANCreatorApp(ctk.CTk):
                     self._apply_progress(value)
                 elif event == "open":
                     self._open_finder(Path(value))
+                elif event == "cancelled":
+                    self._write_log("任务已手动停止。")
+                    self._set_progress(0, "任务进度：已停止")
+                    self._set_working(False, "已停止")
                 elif event == "done":
                     self._set_working(False, "完成")
                 elif event == "ui":
@@ -2653,23 +2723,19 @@ class ACANCreatorApp(ctk.CTk):
 
     @staticmethod
     def _parse_ytdlp_progress(line):
-        percent_match = YTDLP_PERCENT_PATTERN.search(line)
-        if not percent_match:
-            return None
-
-        speed_match = YTDLP_SPEED_PATTERN.search(line)
-        eta_match = YTDLP_ETA_PATTERN.search(line)
-        return {
-            "percent": float(percent_match.group("percent")),
-            "speed": speed_match.group("speed") if speed_match else "",
-            "eta": eta_match.group("eta") if eta_match else "",
-        }
+        return parse_ytdlp_progress(line)
 
     def _apply_progress(self, progress):
         percent = max(0, min(100, float(progress.get("percent", 0))))
-        speed = progress.get("speed") or "未知速度"
-        eta = progress.get("eta") or "未知"
-        self._set_progress(percent / 100, f"下载进度：{percent:.1f}%｜速度：{speed}｜剩余：{eta}")
+        label = progress.get("label") or "任务进度"
+        parts = [f"{label}：{percent:.1f}%"]
+        speed = progress.get("speed")
+        eta = progress.get("eta")
+        if speed:
+            parts.append(f"速度：{speed}")
+        if eta:
+            parts.append(f"剩余：{eta}")
+        self._set_progress(percent / 100, "｜".join(parts))
 
     def _set_progress(self, value, text):
         self.progress_bar.set(max(0, min(1, value)))
@@ -2681,7 +2747,7 @@ class ACANCreatorApp(ctk.CTk):
         if not url:
             self.platform_label.configure(text="识别平台：等待粘贴链接")
             if hasattr(self, "content_type_label"):
-                self.content_type_label.configure(text="内容类型：等待识别")
+                self.content_type_label.configure(text="类型：等待识别")
             return
 
         platform = self._detect_platform(url)
@@ -2705,7 +2771,7 @@ class ACANCreatorApp(ctk.CTk):
             with create_https_opener().open(request, timeout=8) as response:
                 return response.geturl().strip() or url
         except Exception as exc:
-            self._write_log(f"短链解析失败，继续使用原始链接：{exc}")
+            self._emit_log(f"短链解析失败，继续使用原始链接：{exc}")
             return url
 
     def _resolve_weibo_url_without_following_visitor(self, url):
@@ -2727,15 +2793,15 @@ class ACANCreatorApp(ctk.CTk):
         except HTTPError as exc:
             location = exc.headers.get("Location", "").strip()
             if location and self._is_weibo_visitor_url(location):
-                self._write_log("检测到微博跳转 visitor，已忽略 visitor，继续使用原始微博链接下载。")
+                self._emit_log("检测到微博跳转 visitor，已忽略 visitor，继续使用原始微博链接下载。")
                 return url
             if 300 <= exc.code < 400:
-                self._write_log("微博链接存在跳转，已按规则保留原始微博链接下载。")
+                self._emit_log("微博链接存在跳转，已按规则保留原始微博链接下载。")
                 return url
-            self._write_log(f"微博链接检查失败，继续使用原始链接：{exc}")
+            self._emit_log(f"微博链接检查失败，继续使用原始链接：{exc}")
             return url
         except Exception as exc:
-            self._write_log(f"微博链接检查失败，继续使用原始链接：{exc}")
+            self._emit_log(f"微博链接检查失败，继续使用原始链接：{exc}")
             return url
 
     @staticmethod
@@ -2877,7 +2943,15 @@ class ACANCreatorApp(ctk.CTk):
         return missing
 
     def _maybe_show_dependency_wizard(self):
+        if self.settings.get("install_wizard_dismissed"):
+            return
+        threading.Thread(target=self._maybe_show_dependency_wizard_worker, daemon=True).start()
+
+    def _maybe_show_dependency_wizard_worker(self):
         missing = self._missing_optional_components()
+        self.log_queue.put(("ui", lambda m=missing: self._apply_dependency_wizard_result(m)))
+
+    def _apply_dependency_wizard_result(self, missing):
         if not missing:
             self.settings["install_wizard_dismissed"] = False
             self._save_settings()
@@ -2995,6 +3069,7 @@ class ACANCreatorApp(ctk.CTk):
         return process.wait() == 0
 
     def _finish_dependency_install_ui(self, dialog, status_label, install_button, success):
+        ACANCreatorApp._module_probe_cache.clear()
         self._check_required_tools_on_startup(show_popup=False)
         missing = self._missing_optional_components()
         if success and not missing:
@@ -3196,13 +3271,42 @@ class ACANCreatorApp(ctk.CTk):
         dialog.destroy()
 
     def _set_working(self, is_working, text):
-        self.status_label.configure(text=text)
+        if is_working:
+            badge_fg, badge_text = "#132D4E", "#79C0FF"
+        elif text == "完成":
+            badge_fg, badge_text = "#123524", "#56D364"
+        elif text in ("操作失败", "已停止", "已取消"):
+            badge_fg, badge_text = "#3D1A1E", "#FF7B72"
+        else:
+            badge_fg, badge_text = "#212633", "#C9D1D9"
+
+        self.status_label.configure(text=text, fg_color=badge_fg, text_color=badge_text)
         state = "disabled" if is_working else "normal"
+        cancel_state = "normal" if is_working else "disabled"
         self.download_button.configure(state=state)
         self.clear_input_button.configure(state=state)
         self.task_menu.configure(state=state)
         self.settings_button.configure(state=state)
         self.mp3_button.configure(state=state)
+        if hasattr(self, "mp3_to_wav_button"):
+            self.mp3_to_wav_button.configure(state=state)
+        if hasattr(self, "cancel_button"):
+            if is_working:
+                self.cancel_button.configure(
+                    state=cancel_state,
+                    fg_color="#B62324",
+                    hover_color="#DA3633",
+                    border_color="#F85149",
+                    text_color="#FFFFFF",
+                )
+            else:
+                self.cancel_button.configure(
+                    state=cancel_state,
+                    fg_color="#1C2029",
+                    hover_color="#2B3242",
+                    border_color="#2D3342",
+                    text_color="#6B7488",
+                )
         self.library_button.configure(state=state)
         self.local_transcript_button.configure(state=state)
         for button_name in (
@@ -3215,11 +3319,7 @@ class ACANCreatorApp(ctk.CTk):
             "action_enhance_video_button",
             "hero_enhance_video_button",
             "full_shortcut_button",
-            "choose_bg_button",
-            "clear_bg_button",
             "open_settings_card_button",
-            "hero_choose_bg_button",
-            "hero_clear_bg_button",
             "action_check_tools_button",
         ):
             button = getattr(self, button_name, None)
@@ -3248,9 +3348,18 @@ class ACANCreatorApp(ctk.CTk):
         (root / ENHANCED_DIR_NAME).mkdir(parents=True, exist_ok=True)
 
     def _check_required_tools_on_startup(self, show_popup=True):
+        if hasattr(self, "env_label"):
+            self.env_label.configure(text="环境检查：正在后台检测...")
+        threading.Thread(
+            target=self._check_required_tools_worker,
+            args=(show_popup,),
+            daemon=True,
+        ).start()
+
+    def _check_required_tools_worker(self, show_popup=True):
         checks = []
         missing = []
-        self._write_log(f"ACAN Studio 版本：{__version__}")
+        self.log_queue.put(("log", f"ACAN Studio 版本：{__version__}"))
 
         def add_check(ok, label, warn_message=None):
             checks.append(f"{'✓' if ok else '⚠'} {label}")
@@ -3270,7 +3379,7 @@ class ACANCreatorApp(ctk.CTk):
             add_check(certificate_count > 0, f"HTTPS 信任证书已加载（{certificate_count} 个根证书）", "HTTPS 信任证书未加载")
         except Exception as exc:
             add_check(False, "HTTPS 信任证书加载失败", "HTTPS 信任证书加载失败")
-            self._write_log(f"HTTPS 证书检查：{exc}")
+            self.log_queue.put(("log", f"HTTPS 证书检查：{exc}"))
 
         try:
             self._download_root().mkdir(parents=True, exist_ok=True)
@@ -3305,13 +3414,17 @@ class ACANCreatorApp(ctk.CTk):
             add_check(True, "Cookie 未启用（可选）")
 
         env_text = "环境检查\n" + "    ".join(checks)
-        self.env_label.configure(text=env_text)
         for line in checks:
-            self._write_log(f"环境检查：{line}")
+            self.log_queue.put(("log", f"环境检查：{line}"))
 
-        if missing and show_popup:
-            message = "环境检查发现问题：\n" + "\n".join(f"• {item}" for item in missing)
-            messagebox.showwarning("提示", message)
+        def apply_ui():
+            if hasattr(self, "env_label"):
+                self.env_label.configure(text=env_text)
+            if missing and show_popup:
+                message = "环境检查发现问题：\n" + "\n".join(f"• {item}" for item in missing)
+                messagebox.showwarning("提示", message)
+
+        self.log_queue.put(("ui", apply_ui))
 
     def _browser_available(self, browser_label):
         candidates = {
@@ -3503,33 +3616,33 @@ class ACANCreatorApp(ctk.CTk):
         return None
 
     def _log_ocr_engine_status(self):
-        self._write_log("OCR 引擎：")
+        self._emit_log("OCR 引擎：")
         vision_path = self._find_tool("acan-vision-ocr") if sys.platform == "darwin" else None
         if vision_path:
-            self._write_log(f"✓ macOS Vision（内置：{vision_path}）")
+            self._emit_log(f"✓ macOS Vision（内置：{vision_path}）")
             return
 
         if self._paddleocr_available():
-            self._write_log("✓ PaddleOCR")
+            self._emit_log("✓ PaddleOCR")
             return
 
         tesseract_path = self._find_tool("tesseract")
         if tesseract_path and self._tesseract_python_available():
-            self._write_log(f"✓ Tesseract（{tesseract_path}）")
+            self._emit_log(f"✓ Tesseract（{tesseract_path}）")
             return
 
-        self._write_log("✗ 未安装")
+        self._emit_log("✗ 未安装")
         if tesseract_path and not self._tesseract_python_available():
-            self._write_log("Tesseract 已安装，但缺少 Python 依赖 pytesseract / Pillow。")
+            self._emit_log("Tesseract 已安装，但缺少 Python 依赖 pytesseract / Pillow。")
 
     def _log_transcript_engine_status(self):
-        self._write_log("语音识别引擎：")
+        self._emit_log("语音识别引擎：")
         transcript_engine = self._detect_transcript_engine()
         if transcript_engine:
-            self._write_log(f"✓ {transcript_engine['name']}")
+            self._emit_log(f"✓ {transcript_engine['name']}")
             return
-        self._write_log("✗ 未安装")
-        self._write_log("中文解决建议：需要安装语音识别引擎 Whisper，才能把采访/音频内容转成文字。")
+        self._emit_log("✗ 未安装")
+        self._emit_log("中文解决建议：需要安装语音识别引擎 Whisper，才能把采访/音频内容转成文字。")
 
     @staticmethod
     def _paddleocr_available():
@@ -3550,8 +3663,13 @@ class ACANCreatorApp(ctk.CTk):
 
     @staticmethod
     def _faster_whisper_available():
+        cached = ACANCreatorApp._module_probe_cache.get("faster_whisper")
+        if cached is not None:
+            return cached
+
         try:
             import faster_whisper  # noqa: F401
+            ACANCreatorApp._module_probe_cache["faster_whisper"] = True
             return True
         except Exception:
             pass
@@ -3564,9 +3682,12 @@ class ACANCreatorApp(ctk.CTk):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                return result.returncode == 0
+                available = result.returncode == 0
+                ACANCreatorApp._module_probe_cache["faster_whisper"] = available
+                return available
             except Exception:
                 pass
+        ACANCreatorApp._module_probe_cache["faster_whisper"] = False
         return False
 
     @staticmethod
@@ -3574,8 +3695,13 @@ class ACANCreatorApp(ctk.CTk):
         if ACANCreatorApp._project_whisper_cli() or shutil.which("whisper"):
             return True
 
+        cached = ACANCreatorApp._module_probe_cache.get("whisper")
+        if cached is not None:
+            return cached
+
         try:
             import whisper  # noqa: F401
+            ACANCreatorApp._module_probe_cache["whisper"] = True
             return True
         except Exception:
             pass
@@ -3588,9 +3714,12 @@ class ACANCreatorApp(ctk.CTk):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                return result.returncode == 0
+                available = result.returncode == 0
+                ACANCreatorApp._module_probe_cache["whisper"] = available
+                return available
             except Exception:
                 pass
+        ACANCreatorApp._module_probe_cache["whisper"] = False
         return False
 
     @staticmethod
@@ -3744,5 +3873,15 @@ if __name__ == "__main__":
                                   "url": final_url.scheme + "://" + final_url.netloc + final_url.path,
                                   "verified": True}, ensure_ascii=False))
         raise SystemExit(0)
+
+    if "--classic-ui" not in sys.argv:
+        try:
+            from acan_studio.desktop_app import launch_desktop_app
+
+            launch_desktop_app()
+            raise SystemExit(0)
+        except ImportError:
+            pass
+
     app = ACANCreatorApp()
     app.mainloop()
