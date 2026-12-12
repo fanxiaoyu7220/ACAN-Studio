@@ -1,4 +1,4 @@
-; Inno Setup script for 光匣 · LumaBox (Windows x64)
+﻿; Inno Setup script for 光匣 · LumaBox (Windows x64)
 #ifndef MyAppVersion
   #define MyAppVersion "1.3.5"
 #endif

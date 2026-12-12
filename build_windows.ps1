@@ -82,14 +82,20 @@ Write-Host "Packaging portable ZIP: $ZipPath" -ForegroundColor Yellow
 Compress-Archive -Path $DistAppDir -DestinationPath $ZipPath -Force
 
 # 4. Build Windows Setup Installer if Inno Setup (ISCC.exe) is available
-$Iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
-if (-not $Iscc) {
+$IsccPath = $null
+$IsccCmd = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+if ($IsccCmd) {
+    $IsccPath = $IsccCmd.Source
+} else {
     $DefaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-    if (Test-Path $DefaultIscc) { $Iscc = Get-Item $DefaultIscc }
+    if (Test-Path $DefaultIscc) { $IsccPath = $DefaultIscc }
 }
-if ($Iscc) {
-    Write-Host "Building Windows Setup Installer with Inno Setup..." -ForegroundColor Yellow
-    & $Iscc.FullName "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "packaging\lumabox_windows.iss")
+if ($IsccPath) {
+    Write-Host "Building Windows Setup Installer with Inno Setup: $IsccPath" -ForegroundColor Yellow
+    & $IsccPath "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "packaging\lumabox_windows.iss")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup failed with exit code $LASTEXITCODE"
+    }
 } else {
     Write-Host "Inno Setup not found; skipped Setup.exe (portable ZIP is ready)." -ForegroundColor DarkYellow
 }
