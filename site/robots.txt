@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://lumabox.app/sitemap.xml
+Sitemap: https://fanxiaoyu7220.github.io/ACAN-Studio/sitemap.xml
